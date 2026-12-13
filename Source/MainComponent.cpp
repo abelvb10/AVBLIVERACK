@@ -27,7 +27,7 @@ namespace
 //==============================================================================
 MainComponent::MainComponent()
 {
-    formatManager.addDefaultFormats();
+    juce::addDefaultFormatsToManager (formatManager);
 
     dataDir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                   .getChildFile ("VST3LiveHost");
@@ -363,7 +363,7 @@ void MainComponent::openEditor (int row)
         return;
     }
 
-    auto* editor = plugin->createEditorIfNeeded();
+    auto* editor = plugin->createEditorAndMakeActive();
 
     if (editor == nullptr)
         return;
