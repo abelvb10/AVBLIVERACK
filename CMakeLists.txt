@@ -60,14 +60,29 @@ endif()
 # third_party/asiosdk/ (ver README), se activa automaticamente.
 # Sin el SDK, el programa compila igualmente y usa WASAPI / DirectSound.
 # ---------------------------------------------------------------------------
-file(GLOB_RECURSE ASIO_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/asiosdk/iasiodrv.h")
+set(ASIO_COMMON_DIR "")
+set(ASIO_HOST_DIR "")
+foreach(candidate
+    "${CMAKE_CURRENT_SOURCE_DIR}/ASIOSDK/common"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/asiosdk/common"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/asiosdk")
+    if(EXISTS "${candidate}/iasiodrv.h")
+        set(ASIO_COMMON_DIR "${candidate}")
+        get_filename_component(ASIO_SDK_ROOT "${candidate}" DIRECTORY)
+        if(EXISTS "${ASIO_SDK_ROOT}/host/asiodrivers.h")
+            set(ASIO_HOST_DIR "${ASIO_SDK_ROOT}/host")
+        endif()
+        break()
+    endif()
+endforeach()
 
-if(ASIO_HEADERS)
-    list(GET ASIO_HEADERS 0 ASIO_FIRST_HEADER)
-    get_filename_component(ASIO_COMMON_DIR "${ASIO_FIRST_HEADER}" DIRECTORY)
-    message(STATUS "ASIO SDK encontrado en: ${ASIO_COMMON_DIR}  -> soporte ASIO activado")
+if(ASIO_COMMON_DIR)
+    message(STATUS "ASIO SDK encontrado en: ${ASIO_COMMON_DIR}")
     target_compile_definitions(AVBLiveRack PRIVATE JUCE_ASIO=1)
     target_include_directories(AVBLiveRack PRIVATE "${ASIO_COMMON_DIR}")
+    if(ASIO_HOST_DIR)
+        target_include_directories(AVBLiveRack PRIVATE "${ASIO_HOST_DIR}")
+    endif()
 else()
-    message(STATUS "ASIO SDK no encontrado en third_party/asiosdk -> se compila sin ASIO")
+    message(STATUS "ASIO SDK no encontrado: se compila sin ASIO")
 endif()
