@@ -1,23 +1,31 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "MainComponent.h"
 
-class VST3LiveHostApplication : public juce::JUCEApplication
+class AVBLiveRackApplication : public juce::JUCEApplication
 {
 public:
-    VST3LiveHostApplication() = default;
+    AVBLiveRackApplication() = default;
 
-    const juce::String getApplicationName() override       { return "VST3 Live Host"; }
-    const juce::String getApplicationVersion() override    { return "0.1.0"; }
+    const juce::String getApplicationName() override       { return "AVBLiveRack"; }
+    const juce::String getApplicationVersion() override    { return "0.2.0"; }
     bool moreThanOneInstanceAllowed() override             { return false; }
 
     void initialise (const juce::String&) override
     {
+        // Tema oscuro para toda la aplicacion (menus, desplegables, selector de audio...)
+        lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
+        lookAndFeel.setColour (juce::PopupMenu::backgroundColourId, hl::colours::panel);
+        lookAndFeel.setColour (juce::PopupMenu::highlightedBackgroundColourId, hl::colours::accent);
+        lookAndFeel.setColour (juce::ResizableWindow::backgroundColourId, hl::colours::background);
+        juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+
         mainWindow = std::make_unique<MainWindow> (getApplicationName());
     }
 
     void shutdown() override
     {
         mainWindow = nullptr;
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
     void systemRequestedQuit() override
@@ -31,13 +39,12 @@ public:
     {
     public:
         explicit MainWindow (juce::String name)
-            : juce::DocumentWindow (name,
-                                    juce::Colour (0xff202225),
-                                    juce::DocumentWindow::allButtons)
+            : juce::DocumentWindow (name, hl::colours::background, juce::DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
             setResizable (true, true);
+            setResizeLimits (1100, 640, 4000, 3000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
         }
@@ -52,7 +59,8 @@ public:
     };
 
 private:
+    juce::LookAndFeel_V4 lookAndFeel;
     std::unique_ptr<MainWindow> mainWindow;
 };
 
-START_JUCE_APPLICATION (VST3LiveHostApplication)
+START_JUCE_APPLICATION (AVBLiveRackApplication)

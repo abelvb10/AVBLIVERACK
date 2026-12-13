@@ -1,50 +1,19 @@
 #pragma once
 
-#include <juce_audio_utils/juce_audio_utils.h>
-#include <functional>
+#include "AudioEngine.h"
+#include "ChannelStrip.h"
+#include "PluginLibrary.h"
+#include "PluginWindow.h"
+#include "RoutingMatrix.h"
+#include "SetupPanel.h"
+#include <deque>
 #include <memory>
 #include <vector>
-#include "AudioEngine.h"
-
-//==============================================================================
-/** Ventana flotante que contiene la interfaz grafica de un plugin. */
-class PluginWindow : public juce::DocumentWindow
-{
-public:
-    PluginWindow (juce::AudioPluginInstance& p,
-                  juce::AudioProcessorEditor* editor,
-                  std::function<void()> onClose)
-        : juce::DocumentWindow (p.getName(),
-                                juce::Colours::darkgrey,
-                                juce::DocumentWindow::closeButton),
-          plugin (&p),
-          closeCallback (std::move (onClose))
-    {
-        setUsingNativeTitleBar (true);
-        setContentOwned (editor, true);
-        setResizable (editor->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
-        setVisible (true);
-        toFront (true);
-    }
-
-    void closeButtonPressed() override
-    {
-        if (closeCallback)
-            closeCallback();
-    }
-
-    juce::AudioPluginInstance* plugin;
-
-private:
-    std::function<void()> closeCallback;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginWindow)
-};
 
 //==============================================================================
 class MainComponent : public juce::Component,
-                      private juce::ListBoxModel,
+                      public juce::DragAndDropContainer,
+                      public StripOwner,
                       private juce::ChangeListener,
                       private juce::Timer
 {
@@ -56,44 +25,93 @@ public:
     void resized() override;
 
 private:
-    // ListBoxModel
-    int getNumRows() override;
-    void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool rowIsSelected) override;
-    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
+    enum class Page { mix, patch, setup };
 
-    // ChangeListener (lista de plugins conocidos)
+    // StripOwner
+    void requestAddPlugin (int stripIndex, juce::Component* anchor) override;
+    void requestOpenEditor (int stripIndex, int slotIndex) override;
+    void requestRemovePlugin (int stripIndex, int slotIndex) override;
+    void requestSelect (int stripIndex) override;
+    void requestDropPlugin (int stripIndex, const juce::String& pluginIdentifier) override;
+
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-
-    // Timer (medidores)
     void timerCallback() override;
 
-    void showAudioSettings();
-    void showPluginManager();
-    void showAddPluginMenu();
-    void loadPlugin (const juce::PluginDescription& description);
-    void openEditor (int row);
+    // Interfaz
+    void setPage (Page newPage);
+    void rebuildLayerButtons();
+    void showLayer (int layer);
+    void rebuildStripComponents();
+    void layoutStrips();
+    void selectStrip (int stripIndex);
+    void updateHeader();
+    void updateStatus();
+
+    // Canales
+    void requestNumStrips (int newCount);
+    void doSetNumStrips (int newCount);
+
+    // Plugins
+    void loadPluginInto (int stripIndex, const juce::PluginDescription& description);
     void closeWindowNow (juce::AudioPluginInstance* plugin);
     void closeWindowLater (juce::AudioPluginInstance* plugin);
+    void closeWindowsOfStrip (int stripIndex);
 
-    void drawMeter (juce::Graphics&, juce::Rectangle<int> area, float level, const juce::String& label);
+    // Sesiones
+    struct PendingPlugin
+    {
+        int strip = 0;
+        std::unique_ptr<juce::XmlElement> xml;
+    };
 
-    // Orden de declaracion = inverso al de destruccion: las ventanas (y sus
-    // editores) se destruyen primero, despues los plugins (dentro del motor)
-    // y por ultimo el gestor de formatos.
+    std::unique_ptr<juce::XmlElement> createSessionXml();
+    void saveSessionTo (const juce::File& file);
+    void quickSave();
+    void saveSessionAs();
+    void openSessionDialog();
+    void autosave();
+    void loadSessionFrom (const juce::File& file);
+    void applySessionXml (const juce::XmlElement& root);
+    void newSession();
+    void loadNextPending();
+    void updateSetupInfo();
+
+    // Orden de declaracion = inverso al de destruccion: primero se destruyen las
+    // ventanas (y sus editores), despues los plugins (dentro del motor) y por
+    // ultimo el gestor de formatos.
     juce::AudioPluginFormatManager formatManager;
-    juce::KnownPluginList knownPlugins;
+    juce::File dataDir, audioSettingsFile, autosaveFile;
+    PluginLibrary library;
     AudioEngine engine;
 
-    juce::File dataDir, pluginListFile, deadMansFile, audioSettingsFile;
+    // Cabecera
+    juce::Label headerName, headerInfo, statusLabel;
+    juce::TextButton mixTab, patchTab, setupTab, saveButton;
 
-    juce::TextButton audioButton, pluginsButton, addButton;
-    juce::TextButton openButton, bypassButton, upButton, downButton, removeButton;
-    juce::ListBox chainList;
-    juce::Rectangle<int> meterArea;
+    // Capas (bancos de 16 canales)
+    juce::Label layersTitle;
+    std::vector<std::unique_ptr<juce::TextButton>> layerButtons;
 
-    float inLevel = 0.0f, outLevel = 0.0f;
+    // Paginas
+    juce::Component mixView;
+    std::vector<std::unique_ptr<ChannelStripComponent>> stripComps;
+    PluginLibraryPanel libraryPanel;
+    RoutingPanel routingPanel;
+    SetupPanel setupPanel;
 
     std::vector<std::unique_ptr<PluginWindow>> windows;
+
+    std::deque<PendingPlugin> pending;
+    juce::StringArray failedPlugins;
+    int totalPending = 0;
+
+    Page page = Page::mix;
+    int currentLayer = 0;
+    int selectedStrip = 0;
+    int tick = 0;
+
+    juce::File currentSessionFile;
+    std::unique_ptr<juce::FileChooser> chooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

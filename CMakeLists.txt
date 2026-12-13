@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 # los "Visual C++ Redistributable" en el ordenador donde se use.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(VST3LiveHost VERSION 0.1.0 LANGUAGES C CXX)
+project(AVBLiveRack VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,23 +17,33 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW ON)
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_gui_app(VST3LiveHost
-    PRODUCT_NAME "VST3LiveHost"
-    COMPANY_NAME "VST3LiveHost")
+juce_add_gui_app(AVBLiveRack
+    PRODUCT_NAME "AVBLiveRack"
+    COMPANY_NAME "AVBLiveRack")
 
-target_sources(VST3LiveHost PRIVATE
+target_sources(AVBLiveRack PRIVATE
     Source/Main.cpp
-    Source/MainComponent.cpp
-    Source/MainComponent.h
+    Source/Common.h
     Source/AudioEngine.cpp
-    Source/AudioEngine.h)
+    Source/AudioEngine.h
+    Source/PluginLibrary.cpp
+    Source/PluginLibrary.h
+    Source/ChannelStrip.cpp
+    Source/ChannelStrip.h
+    Source/RoutingMatrix.cpp
+    Source/RoutingMatrix.h
+    Source/SetupPanel.cpp
+    Source/SetupPanel.h
+    Source/PluginWindow.h
+    Source/MainComponent.cpp
+    Source/MainComponent.h)
 
-target_compile_definitions(VST3LiveHost PRIVATE
+target_compile_definitions(AVBLiveRack PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_PLUGINHOST_VST3=1)
 
-target_link_libraries(VST3LiveHost
+target_link_libraries(AVBLiveRack
     PRIVATE
         juce::juce_audio_utils
     PUBLIC
@@ -42,7 +52,7 @@ target_link_libraries(VST3LiveHost
 
 if(MSVC)
     # Los textos del codigo fuente estan en UTF-8 (acentos y enyes).
-    target_compile_options(VST3LiveHost PRIVATE /utf-8)
+    target_compile_options(AVBLiveRack PRIVATE /utf-8)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -56,8 +66,8 @@ if(ASIO_HEADERS)
     list(GET ASIO_HEADERS 0 ASIO_FIRST_HEADER)
     get_filename_component(ASIO_COMMON_DIR "${ASIO_FIRST_HEADER}" DIRECTORY)
     message(STATUS "ASIO SDK encontrado en: ${ASIO_COMMON_DIR}  -> soporte ASIO activado")
-    target_compile_definitions(VST3LiveHost PRIVATE JUCE_ASIO=1)
-    target_include_directories(VST3LiveHost PRIVATE "${ASIO_COMMON_DIR}")
+    target_compile_definitions(AVBLiveRack PRIVATE JUCE_ASIO=1)
+    target_include_directories(AVBLiveRack PRIVATE "${ASIO_COMMON_DIR}")
 else()
     message(STATUS "ASIO SDK no encontrado en third_party/asiosdk -> se compila sin ASIO")
 endif()

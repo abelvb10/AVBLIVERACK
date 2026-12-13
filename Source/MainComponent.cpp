@@ -1,350 +1,505 @@
 #include "MainComponent.h"
 #include <algorithm>
-#include <map>
 
 namespace
 {
-    // Texto con acentos y enyes: los literales del codigo fuente estan en UTF-8.
-    juce::String T (const char* utf8Text)
+    juce::File makeDataDir()
     {
-        return juce::String::fromUTF8 (utf8Text);
+        const auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+        const auto dir = base.getChildFile ("AVBLiveRack");
+        const auto old = base.getChildFile ("VST3LiveHost");
+
+        // Si venimos de la version anterior, reaprovechamos la biblioteca de plugins y el audio.
+        if (! dir.exists() && old.isDirectory())
+        {
+            dir.createDirectory();
+
+            for (const char* name : { "plugins.xml", "audio.xml" })
+                old.getChildFile (name).copyFileTo (dir.getChildFile (name));
+        }
+
+        dir.createDirectory();
+        return dir;
     }
 
-    void launchDialog (juce::Component* owner, juce::Component* content, const juce::String& title)
+    void styleTab (juce::TextButton& b, const juce::String& text)
     {
-        juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned (content);
-        options.dialogTitle = title;
-        options.componentToCentreAround = owner;
-        options.dialogBackgroundColour = juce::Colour (0xff2b2e33);
-        options.escapeKeyTriggersCloseButton = true;
-        options.useNativeTitleBar = true;
-        options.resizable = true;
-        options.launchAsync();
+        b.setButtonText (text);
+        b.setClickingTogglesState (true);
+        b.setRadioGroupId (4711);
+        b.setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        b.setColour (juce::TextButton::buttonOnColourId, hl::colours::accent);
+        b.setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        b.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     }
 }
 
 //==============================================================================
 MainComponent::MainComponent()
+    : dataDir (makeDataDir()),
+      library (formatManager, dataDir),
+      libraryPanel (library, [this] (const juce::PluginDescription& d) { loadPluginInto (selectedStrip, d); }),
+      routingPanel (engine),
+      setupPanel (engine.deviceManager)
 {
     juce::addDefaultFormatsToManager (formatManager);
 
-    dataDir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                  .getChildFile ("VST3LiveHost");
-    dataDir.createDirectory();
-
-    pluginListFile    = dataDir.getChildFile ("plugins.xml");
-    deadMansFile      = dataDir.getChildFile ("escaneo-plugins.tmp");
     audioSettingsFile = dataDir.getChildFile ("audio.xml");
-
-    if (pluginListFile.existsAsFile())
-        if (auto xml = juce::XmlDocument::parse (pluginListFile))
-            knownPlugins.recreateFromXml (*xml);
-
-    knownPlugins.addChangeListener (this);
+    autosaveFile      = dataDir.getChildFile ("ultima-sesion.xml");
 
     engine.initialiseAudio (audioSettingsFile);
+    engine.deviceManager.addChangeListener (this);
 
-    audioButton.setButtonText   (T ("Dispositivo de audio..."));
-    pluginsButton.setButtonText (T ("Gestionar plugins..."));
-    addButton.setButtonText     (T ("+ Añadir plugin"));
-    openButton.setButtonText    (T ("Abrir interfaz"));
-    bypassButton.setButtonText  (T ("Bypass"));
-    upButton.setButtonText      (T ("Subir"));
-    downButton.setButtonText    (T ("Bajar"));
-    removeButton.setButtonText  (T ("Quitar"));
+    // --- Cabecera ---
+    headerName.setFont (juce::Font (juce::FontOptions (24.0f, juce::Font::bold)));
+    headerName.setColour (juce::Label::textColourId, juce::Colours::white);
+    headerName.setEditable (false, true, false);
+    headerName.setMinimumHorizontalScale (0.6f);
+    headerName.onTextChange = [this]
+    {
+        engine.getStrip (selectedStrip).name = headerName.getText();
+        engine.touchRouting();
+    };
+    addAndMakeVisible (headerName);
 
-    for (auto* b : { &audioButton, &pluginsButton, &addButton,
-                     &openButton, &bypassButton, &upButton, &downButton, &removeButton })
+    headerInfo.setFont (juce::FontOptions (12.0f));
+    headerInfo.setColour (juce::Label::textColourId, hl::colours::textDim);
+    addAndMakeVisible (headerInfo);
+
+    statusLabel.setFont (juce::FontOptions (11.5f));
+    statusLabel.setJustificationType (juce::Justification::centredRight);
+    statusLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
+    addAndMakeVisible (statusLabel);
+
+    styleTab (mixTab,   "MEZCLA");
+    styleTab (patchTab, "PATCH");
+    styleTab (setupTab, "SETUP");
+    mixTab.onClick   = [this] { setPage (Page::mix); };
+    patchTab.onClick = [this] { setPage (Page::patch); };
+    setupTab.onClick = [this] { setPage (Page::setup); };
+
+    saveButton.setButtonText ("GUARDAR");
+    saveButton.setColour (juce::TextButton::buttonColourId, hl::colours::header);
+    saveButton.setColour (juce::TextButton::textColourOffId, hl::colours::text);
+    saveButton.onClick = [this] { quickSave(); };
+
+    for (auto* b : { &mixTab, &patchTab, &setupTab, &saveButton })
         addAndMakeVisible (*b);
 
-    audioButton.onClick   = [this] { showAudioSettings(); };
-    pluginsButton.onClick = [this] { showPluginManager(); };
-    addButton.onClick     = [this] { showAddPluginMenu(); };
+    // --- Capas ---
+    layersTitle.setText ("CAPAS", juce::dontSendNotification);
+    layersTitle.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    layersTitle.setColour (juce::Label::textColourId, hl::colours::textDim);
+    layersTitle.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (layersTitle);
 
-    openButton.onClick = [this] { openEditor (chainList.getSelectedRow()); };
+    // --- Paginas ---
+    addAndMakeVisible (mixView);
+    addAndMakeVisible (libraryPanel);
+    addChildComponent (routingPanel);
+    addChildComponent (setupPanel);
 
-    bypassButton.onClick = [this]
+    setupPanel.onNumStrips      = [this] (int n) { requestNumStrips (n); };
+    setupPanel.onRescan         = [this] { library.startScan(); };
+    setupPanel.onNewSession     = [this] { newSession(); };
+    setupPanel.onOpenSession    = [this] { openSessionDialog(); };
+    setupPanel.onSaveSession    = [this] { quickSave(); };
+    setupPanel.onSaveSessionAs  = [this] { saveSessionAs(); };
+
+    mixTab.setToggleState (true, juce::dontSendNotification);
+
+    setSize (1360, 800);
+
+    // Recuperar la ultima sesion si existe (si no, 32 canales vacios).
+    if (autosaveFile.existsAsFile())
+        loadSessionFrom (autosaveFile);
+    else
     {
-        const auto row = chainList.getSelectedRow();
+        rebuildLayerButtons();
+        showLayer (0);
+    }
 
-        if (row >= 0)
-        {
-            engine.setBypassed (row, ! engine.isBypassed (row));
-            chainList.repaint();
-        }
-    };
-
-    upButton.onClick = [this]
-    {
-        const auto row = chainList.getSelectedRow();
-
-        if (row > 0)
-        {
-            engine.moveSlot (row, row - 1);
-            chainList.updateContent();
-            chainList.selectRow (row - 1);
-            chainList.repaint();
-        }
-    };
-
-    downButton.onClick = [this]
-    {
-        const auto row = chainList.getSelectedRow();
-
-        if (row >= 0 && row < engine.getNumSlots() - 1)
-        {
-            engine.moveSlot (row, row + 1);
-            chainList.updateContent();
-            chainList.selectRow (row + 1);
-            chainList.repaint();
-        }
-    };
-
-    removeButton.onClick = [this]
-    {
-        const auto row = chainList.getSelectedRow();
-
-        if (row >= 0)
-        {
-            closeWindowNow (engine.getPlugin (row));
-            engine.removePlugin (row).reset();
-            chainList.deselectAllRows();
-            chainList.updateContent();
-            chainList.repaint();
-        }
-    };
-
-    chainList.setModel (this);
-    chainList.setRowHeight (30);
-    chainList.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff2b2e33));
-    addAndMakeVisible (chainList);
-
-    startTimerHz (25);
-    setSize (760, 520);
+    updateSetupInfo();
+    library.startScan();
+    startTimerHz (30);
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
-    knownPlugins.removeChangeListener (this);
+    engine.deviceManager.removeChangeListener (this);
 
-    // Cerrar primero las ventanas de los plugins (y sus editores).
-    windows.clear();
+    if (pending.empty())
+        autosave();
 
     engine.saveAudioSettings (audioSettingsFile);
+    windows.clear();
+    stripComps.clear();
 }
 
 //==============================================================================
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff202225));
+    g.fillAll (hl::colours::background);
 
-    auto area = meterArea;
-    drawMeter (g, area.removeFromLeft (area.getWidth() / 2), inLevel, "IN 1-2");
-    drawMeter (g, area, outLevel, "OUT 1-2");
+    // Cabecera
+    g.setColour (hl::colours::panel);
+    g.fillRect (0, 0, getWidth(), 54);
+    g.setColour (hl::colours::outline);
+    g.drawHorizontalLine (53, 0.0f, (float) getWidth());
+
+    // Marca
+    g.setColour (hl::colours::accent);
+    g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    g.drawText ("AVBLiveRack", getWidth() - 116, 1, 110, 13, juce::Justification::centredRight);
 }
 
 void MainComponent::resized()
 {
-    auto area = getLocalBounds().reduced (10);
+    auto r = getLocalBounds();
+    auto header = r.removeFromTop (54);
 
-    auto top = area.removeFromTop (32);
-    audioButton.setBounds   (top.removeFromLeft (190));
-    top.removeFromLeft (8);
-    pluginsButton.setBounds (top.removeFromLeft (170));
-    top.removeFromLeft (8);
-    addButton.setBounds     (top.removeFromLeft (150));
+    // Nombre del canal seleccionado (grande, a la izquierda)
+    auto nameArea = header.removeFromLeft (300).reduced (10, 2);
+    headerName.setBounds (nameArea.removeFromTop (32));
+    headerInfo.setBounds (nameArea);
 
-    area.removeFromTop (10);
+    // Pestañas
+    auto tabs = header.removeFromLeft (3 * 112).reduced (0, 9);
+    mixTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
+    patchTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
+    setupTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
 
-    meterArea = area.removeFromRight (110);
-    area.removeFromRight (10);
+    // Guardar y estado (a la derecha)
+    header.removeFromRight (6);
+    saveButton.setBounds (header.removeFromRight (84).reduced (0, 15).withTrimmedTop (3));
+    statusLabel.setBounds (header.reduced (8, 12));
 
-    auto bottom = area.removeFromBottom (32);
-    area.removeFromBottom (8);
+    const bool isMix = (page == Page::mix);
 
-    const auto w = bottom.getWidth() / 5;
-    openButton.setBounds   (bottom.removeFromLeft (w).reduced (2, 0));
-    bypassButton.setBounds (bottom.removeFromLeft (w).reduced (2, 0));
-    upButton.setBounds     (bottom.removeFromLeft (w).reduced (2, 0));
-    downButton.setBounds   (bottom.removeFromLeft (w).reduced (2, 0));
-    removeButton.setBounds (bottom.reduced (2, 0));
+    auto left = isMix ? r.removeFromLeft (76) : juce::Rectangle<int>();
+    auto right = isMix ? r.removeFromRight (250) : juce::Rectangle<int>();
 
-    chainList.setBounds (area);
+    layersTitle.setBounds (left.removeFromTop (28));
+    left.removeFromTop (2);
+
+    for (auto& b : layerButtons)
+    {
+        b->setBounds (left.removeFromTop (40).reduced (6, 3));
+    }
+
+    libraryPanel.setBounds (right);
+    mixView.setBounds (r);
+    routingPanel.setBounds (r);
+    setupPanel.setBounds (r);
+
+    layoutStrips();
 }
 
-void MainComponent::drawMeter (juce::Graphics& g, juce::Rectangle<int> area, float level, const juce::String& label)
+void MainComponent::setPage (Page newPage)
 {
-    auto labelArea = area.removeFromBottom (20);
-    g.setColour (juce::Colours::white);
-    g.setFont (13.0f);
-    g.drawText (label, labelArea, juce::Justification::centred);
+    page = newPage;
 
-    auto bar = area.reduced (12, 0);
-    g.setColour (juce::Colour (0xff111214));
-    g.fillRect (bar);
+    mixView.setVisible (page == Page::mix);
+    libraryPanel.setVisible (page == Page::mix);
+    layersTitle.setVisible (page == Page::mix);
 
-    const float db = juce::Decibels::gainToDecibels (level, -60.0f);
-    const float proportion = juce::jlimit (0.0f, 1.0f, juce::jmap (db, -60.0f, 0.0f, 0.0f, 1.0f));
-    auto filled = bar.withTrimmedTop (juce::roundToInt ((float) bar.getHeight() * (1.0f - proportion)));
+    for (auto& b : layerButtons)
+        b->setVisible (page == Page::mix);
 
-    g.setColour (db > -3.0f ? juce::Colours::red
-                            : (db > -12.0f ? juce::Colours::orange : juce::Colours::limegreen));
-    g.fillRect (filled);
+    routingPanel.setVisible (page == Page::patch);
+    setupPanel.setVisible (page == Page::setup);
+
+    resized();
+}
+
+//==============================================================================
+// Capas y canales
+
+void MainComponent::rebuildLayerButtons()
+{
+    layerButtons.clear();
+
+    const int n = engine.getNumStrips();
+    const int layers = (n + hl::stripsPerLayer - 1) / hl::stripsPerLayer;
+
+    for (int l = 0; l < layers; ++l)
+    {
+        auto b = std::make_unique<juce::TextButton>();
+        const int first = l * hl::stripsPerLayer + 1;
+        const int last = juce::jmin (n, (l + 1) * hl::stripsPerLayer);
+
+        b->setButtonText (juce::String (first) + "-" + juce::String (last));
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (4712);
+        b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        b->setColour (juce::TextButton::buttonOnColourId, hl::colours::accent);
+        b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        b->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        b->onClick = [this, l] { showLayer (l); };
+        b->setVisible (page == Page::mix);
+        addAndMakeVisible (*b);
+        layerButtons.push_back (std::move (b));
+    }
+
+    resized();
+}
+
+void MainComponent::showLayer (int layer)
+{
+    const int layers = juce::jmax (1, (int) layerButtons.size());
+    currentLayer = juce::jlimit (0, layers - 1, layer);
+
+    if (currentLayer < (int) layerButtons.size())
+        layerButtons[(size_t) currentLayer]->setToggleState (true, juce::dontSendNotification);
+
+    const int first = currentLayer * hl::stripsPerLayer;
+
+    if (selectedStrip < first || selectedStrip >= first + hl::stripsPerLayer || selectedStrip >= engine.getNumStrips())
+        selectedStrip = first;
+
+    rebuildStripComponents();
+    updateHeader();
+}
+
+void MainComponent::rebuildStripComponents()
+{
+    stripComps.clear();
+
+    const int first = currentLayer * hl::stripsPerLayer;
+    const int last = juce::jmin (engine.getNumStrips(), first + hl::stripsPerLayer);
+
+    for (int i = first; i < last; ++i)
+    {
+        auto c = std::make_unique<ChannelStripComponent> (engine, *this, i);
+        c->setSelected (i == selectedStrip);
+        mixView.addAndMakeVisible (*c);
+        stripComps.push_back (std::move (c));
+    }
+
+    layoutStrips();
+}
+
+void MainComponent::layoutStrips()
+{
+    const int w = juce::jmax (40, mixView.getWidth() / hl::stripsPerLayer);
+    int x = 0;
+
+    for (auto& c : stripComps)
+    {
+        c->setBounds (x, 0, w, mixView.getHeight());
+        x += w;
+    }
+}
+
+void MainComponent::selectStrip (int stripIndex)
+{
+    selectedStrip = juce::jlimit (0, engine.getNumStrips() - 1, stripIndex);
+
+    for (auto& c : stripComps)
+        c->setSelected (c->getIndex() == selectedStrip);
+
+    updateHeader();
+}
+
+void MainComponent::updateHeader()
+{
+    const auto& st = engine.getStrip (selectedStrip);
+
+    if (! headerName.isBeingEdited() && headerName.getText() != st.name)
+        headerName.setText (st.name, juce::dontSendNotification);
+
+    headerInfo.setText (hl::T ("Canal ") + juce::String (selectedStrip + 1) + hl::T ("  ·  ")
+                            + juce::String (st.slots.size()) + hl::T (" plugins")
+                            + (st.numChannels.load() == 2 ? hl::T ("  ·  estéreo") : hl::T ("  ·  mono")),
+                        juce::dontSendNotification);
+}
+
+void MainComponent::updateStatus()
+{
+    juce::String text;
+
+    if (! pending.empty())
+        text = hl::T ("Cargando plugins ") + juce::String (totalPending - (int) pending.size()) + "/" + juce::String (totalPending) + "...";
+    else if (library.isScanning())
+        text = hl::T ("Buscando plugins: ") + library.getStatus();
+    else
+    {
+        if (auto* device = engine.deviceManager.getCurrentAudioDevice())
+        {
+            text = "CPU " + juce::String (juce::roundToInt (engine.deviceManager.getCpuUsage() * 100.0)) + "%   "
+                   + juce::String (device->getCurrentSampleRate() / 1000.0, 1) + " kHz   buf "
+                   + juce::String (device->getCurrentBufferSizeSamples())
+                   + "   IN " + juce::String (engine.getNumDeviceInputs())
+                   + " / OUT " + juce::String (engine.getNumDeviceOutputs());
+        }
+        else
+        {
+            text = hl::T ("Sin dispositivo de audio (SETUP)");
+        }
+    }
+
+    if (statusLabel.getText() != text)
+        statusLabel.setText (text, juce::dontSendNotification);
+}
+
+void MainComponent::updateSetupInfo()
+{
+    setupPanel.setInfo (currentSessionFile.getFileName(), engine.getNumStrips());
 }
 
 void MainComponent::timerCallback()
 {
-    inLevel  = juce::jmax (engine.takeInputPeak(),  inLevel  * 0.88f);
-    outLevel = juce::jmax (engine.takeOutputPeak(), outLevel * 0.88f);
-    repaint (meterArea);
-}
+    ++tick;
 
-//==============================================================================
-// ListBoxModel
+    for (auto& c : stripComps)
+        c->updateMeters();
 
-int MainComponent::getNumRows()
-{
-    return engine.getNumSlots();
-}
-
-void MainComponent::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool rowIsSelected)
-{
-    if (row < 0 || row >= engine.getNumSlots())
-        return;
-
-    if (rowIsSelected)
-        g.fillAll (juce::Colours::steelblue.withAlpha (0.55f));
-
-    auto text = juce::String (row + 1) + ".  " + engine.getSlotName (row);
-
-    if (engine.isBypassed (row))
+    if (tick % 6 == 0)
     {
-        g.setColour (juce::Colours::grey);
-        text += "     [BYPASS]";
-    }
-    else
-    {
-        g.setColour (juce::Colours::white);
+        for (auto& c : stripComps)
+            c->refreshState();
+
+        updateHeader();
+        updateStatus();
     }
 
-    g.setFont (16.0f);
-    g.drawText (text, 10, 0, width - 20, height, juce::Justification::centredLeft);
+    if (tick % (30 * 60) == 0 && pending.empty())
+        autosave();
 }
 
-void MainComponent::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
-{
-    openEditor (row);
-}
-
-//==============================================================================
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    // La lista de plugins escaneados ha cambiado: guardarla para el proximo arranque.
-    if (auto xml = knownPlugins.createXml())
-        xml->writeTo (pluginListFile);
+    engine.saveAudioSettings (audioSettingsFile);
+    updateStatus();
 }
 
-void MainComponent::showAudioSettings()
+//==============================================================================
+// Numero de canales
+
+void MainComponent::requestNumStrips (int newCount)
 {
-    auto* selector = new juce::AudioDeviceSelectorComponent (engine.deviceManager,
-                                                             0, 256,    // entradas min/max
-                                                             0, 256,    // salidas min/max
-                                                             false,     // opciones MIDI de entrada
-                                                             false,     // selector MIDI de salida
-                                                             false,     // canales como pares estereo
-                                                             false);    // ocultar opciones avanzadas
-    selector->setSize (540, 500);
-    launchDialog (this, selector, T ("Dispositivo de audio"));
-}
+    newCount = juce::jlimit (1, hl::maxStrips, newCount);
+    const int current = engine.getNumStrips();
 
-void MainComponent::showPluginManager()
-{
-    auto* list = new juce::PluginListComponent (formatManager, knownPlugins, deadMansFile, nullptr);
-    list->setSize (700, 500);
-    launchDialog (this, list, T ("Gestionar plugins"));
-}
-
-void MainComponent::showAddPluginMenu()
-{
-    const auto types = knownPlugins.getTypes();
-
-    // Agrupamos por fabricante para que el menu sea manejable.
-    std::map<juce::String, juce::PopupMenu> byManufacturer;
-    int numEffects = 0;
-
-    for (int i = 0; i < types.size(); ++i)
+    if (newCount >= current)
     {
-        const auto& desc = types.getReference (i);
-
-        if (desc.isInstrument)
-            continue;
-
-        auto name = desc.manufacturerName.isNotEmpty() ? desc.manufacturerName : juce::String ("(sin fabricante)");
-        byManufacturer[name].addItem (i + 1, desc.name);
-        ++numEffects;
+        doSetNumStrips (newCount);
+        return;
     }
 
-    juce::PopupMenu menu;
+    int withPlugins = 0;
 
-    if (numEffects == 0)
+    for (int s = newCount; s < current; ++s)
+        withPlugins += engine.getStrip (s).slots.size();
+
+    if (withPlugins == 0)
     {
-        menu.addItem (1000000, T ("No hay plugins: pulsa \"Gestionar plugins...\" y escanea"), false, false);
+        doSetNumStrips (newCount);
+        return;
     }
-    else
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    auto options = juce::MessageBoxOptions::makeOptionsOkCancel (
+        juce::MessageBoxIconType::WarningIcon,
+        hl::T ("Quitar canales"),
+        hl::T ("Los canales ") + juce::String (newCount + 1) + "-" + juce::String (current)
+            + hl::T (" tienen ") + juce::String (withPlugins) + hl::T (" plugins cargados que se perderán. ¿Continuar?"),
+        hl::T ("Quitar"), hl::T ("Cancelar"));
+
+    juce::AlertWindow::showAsync (options, [safe, newCount] (int result)
     {
-        for (auto& entry : byManufacturer)
-            menu.addSubMenu (entry.first, entry.second);
-    }
-
-    juce::Component::SafePointer<MainComponent> safeThis (this);
-
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addButton),
-                        [safeThis, types] (int result)
-                        {
-                            if (safeThis.getComponent() == nullptr)
-                                return;
-
-                            if (result > 0 && result <= types.size())
-                                safeThis->loadPlugin (types.getReference (result - 1));
-                        });
+        if (result == 1 && safe != nullptr)
+            safe->doSetNumStrips (newCount);
+    });
 }
 
-void MainComponent::loadPlugin (const juce::PluginDescription& description)
+void MainComponent::doSetNumStrips (int newCount)
 {
-    juce::Component::SafePointer<MainComponent> safeThis (this);
+    for (int s = newCount; s < engine.getNumStrips(); ++s)
+        closeWindowsOfStrip (s);
+
+    engine.setNumStrips (newCount);
+    rebuildLayerButtons();
+    showLayer (juce::jmin (currentLayer, (engine.getNumStrips() - 1) / hl::stripsPerLayer));
+    updateSetupInfo();
+}
+
+//==============================================================================
+// Plugins
+
+void MainComponent::requestAddPlugin (int stripIndex, juce::Component* anchor)
+{
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    auto panel = std::make_unique<PluginLibraryPanel> (library,
+        [safe, stripIndex] (const juce::PluginDescription& d)
+        {
+            if (safe != nullptr)
+                safe->loadPluginInto (stripIndex, d);
+        });
+
+    panel->setSize (380, 460);
+    juce::CallOutBox::launchAsynchronously (std::move (panel), anchor->getScreenBounds(), nullptr);
+}
+
+void MainComponent::requestDropPlugin (int stripIndex, const juce::String& pluginIdentifier)
+{
+    if (auto desc = library.getList().getTypeForIdentifierString (pluginIdentifier))
+    {
+        selectStrip (stripIndex);
+        loadPluginInto (stripIndex, *desc);
+    }
+}
+
+void MainComponent::requestSelect (int stripIndex)
+{
+    if (stripIndex != selectedStrip)
+        selectStrip (stripIndex);
+}
+
+void MainComponent::loadPluginInto (int stripIndex, const juce::PluginDescription& description)
+{
+    juce::Component::SafePointer<MainComponent> safe (this);
 
     formatManager.createPluginInstanceAsync (description,
                                              engine.getSampleRate(),
                                              engine.getBlockSize(),
-                                             [safeThis] (std::unique_ptr<juce::AudioPluginInstance> instance,
-                                                         const juce::String& error)
+                                             [safe, stripIndex] (std::unique_ptr<juce::AudioPluginInstance> instance,
+                                                                 const juce::String& error)
                                              {
-                                                 if (safeThis.getComponent() == nullptr)
+                                                 if (safe == nullptr)
                                                      return;
 
-                                                 if (instance == nullptr)
+                                                 juce::String problem = error;
+
+                                                 if (instance != nullptr
+                                                      && stripIndex < safe->engine.getNumStrips()
+                                                      && safe->engine.addPlugin (stripIndex, std::move (instance), problem))
                                                  {
-                                                     juce::AlertWindow::showMessageBoxAsync (
-                                                         juce::MessageBoxIconType::WarningIcon,
-                                                         T ("No se pudo cargar el plugin"),
-                                                         error);
+                                                     for (auto& c : safe->stripComps)
+                                                         c->refreshState();
+
+                                                     safe->updateHeader();
                                                      return;
                                                  }
 
-                                                 safeThis->engine.addPlugin (std::move (instance));
-                                                 safeThis->chainList.updateContent();
-                                                 safeThis->chainList.repaint();
+                                                 juce::AlertWindow::showMessageBoxAsync (
+                                                     juce::MessageBoxIconType::WarningIcon,
+                                                     hl::T ("No se pudo cargar el plugin"),
+                                                     problem);
                                              });
 }
 
-void MainComponent::openEditor (int row)
+void MainComponent::requestOpenEditor (int stripIndex, int slotIndex)
 {
-    auto* plugin = engine.getPlugin (row);
+    auto& st = engine.getStrip (stripIndex);
 
-    if (plugin == nullptr)
+    if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
         return;
+
+    auto* plugin = st.slots.getUnchecked (slotIndex)->plugin.get();
 
     for (auto& w : windows)
     {
@@ -358,8 +513,8 @@ void MainComponent::openEditor (int row)
     if (! plugin->hasEditor())
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                                T ("Sin interfaz"),
-                                                T ("Este plugin no tiene interfaz grafica."));
+                                                hl::T ("Sin interfaz"),
+                                                hl::T ("Este plugin no tiene interfaz gráfica."));
         return;
     }
 
@@ -368,14 +523,31 @@ void MainComponent::openEditor (int row)
     if (editor == nullptr)
         return;
 
-    juce::Component::SafePointer<MainComponent> safeThis (this);
+    juce::Component::SafePointer<MainComponent> safe (this);
 
-    windows.push_back (std::make_unique<PluginWindow> (*plugin, editor,
-                                                       [safeThis, plugin]
+    windows.push_back (std::make_unique<PluginWindow> (st.name + "  -  " + plugin->getName(), *plugin, editor,
+                                                       [safe, plugin]
                                                        {
-                                                           if (safeThis.getComponent() != nullptr)
-                                                               safeThis->closeWindowLater (plugin);
+                                                           if (safe != nullptr)
+                                                               safe->closeWindowLater (plugin);
                                                        }));
+}
+
+void MainComponent::requestRemovePlugin (int stripIndex, int slotIndex)
+{
+    auto& st = engine.getStrip (stripIndex);
+
+    if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
+        return;
+
+    closeWindowNow (st.slots.getUnchecked (slotIndex)->plugin.get());
+    auto removed = engine.removePlugin (stripIndex, slotIndex);   // se destruye al salir
+    juce::ignoreUnused (removed);
+
+    for (auto& c : stripComps)
+        c->refreshState();
+
+    updateHeader();
 }
 
 void MainComponent::closeWindowNow (juce::AudioPluginInstance* plugin)
@@ -392,11 +564,270 @@ void MainComponent::closeWindowLater (juce::AudioPluginInstance* plugin)
 {
     // La ventana no puede destruirse a si misma desde su propio boton de cerrar:
     // se difiere al siguiente ciclo del bucle de mensajes.
-    juce::Component::SafePointer<MainComponent> safeThis (this);
+    juce::Component::SafePointer<MainComponent> safe (this);
 
-    juce::MessageManager::callAsync ([safeThis, plugin]
+    juce::MessageManager::callAsync ([safe, plugin]
                                      {
-                                         if (auto* self = safeThis.getComponent())
-                                             self->closeWindowNow (plugin);
+                                         if (safe != nullptr)
+                                             safe->closeWindowNow (plugin);
                                      });
+}
+
+void MainComponent::closeWindowsOfStrip (int stripIndex)
+{
+    std::vector<juce::AudioPluginInstance*> plugins;
+
+    for (auto* slot : engine.getStrip (stripIndex).slots)
+        plugins.push_back (slot->plugin.get());
+
+    for (auto* p : plugins)
+        closeWindowNow (p);
+}
+
+//==============================================================================
+// Sesiones
+
+std::unique_ptr<juce::XmlElement> MainComponent::createSessionXml()
+{
+    auto root = std::make_unique<juce::XmlElement> ("SESION");
+    root->setAttribute ("version", 1);
+    root->addChildElement (engine.createStripsXml().release());
+    return root;
+}
+
+void MainComponent::saveSessionTo (const juce::File& file)
+{
+    if (auto xml = createSessionXml())
+        if (! xml->writeTo (file))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    hl::T ("No se pudo guardar"),
+                                                    hl::T ("No se pudo escribir el archivo:\n") + file.getFullPathName());
+}
+
+void MainComponent::autosave()
+{
+    if (autosaveFile.existsAsFile())
+        autosaveFile.copyFileTo (autosaveFile.withFileExtension (".bak"));
+
+    if (auto xml = createSessionXml())
+        xml->writeTo (autosaveFile);
+}
+
+void MainComponent::quickSave()
+{
+    if (currentSessionFile != juce::File())
+    {
+        saveSessionTo (currentSessionFile);
+        autosave();
+    }
+    else
+    {
+        saveSessionAs();
+    }
+}
+
+void MainComponent::saveSessionAs()
+{
+    chooser = std::make_unique<juce::FileChooser> (hl::T ("Guardar sesión"),
+                                                   currentSessionFile != juce::File() ? currentSessionFile
+                                                                                      : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                                                                            .getChildFile ("Sesion.avbrack"),
+                                                   "*.avbrack");
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode
+                              | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe] (const juce::FileChooser& fc)
+                          {
+                              auto file = fc.getResult();
+
+                              if (safe == nullptr || file == juce::File())
+                                  return;
+
+                              if (file.getFileExtension().isEmpty())
+                                  file = file.withFileExtension (".avbrack");
+
+                              safe->currentSessionFile = file;
+                              safe->saveSessionTo (file);
+                              safe->autosave();
+                              safe->updateSetupInfo();
+                          });
+}
+
+void MainComponent::openSessionDialog()
+{
+    chooser = std::make_unique<juce::FileChooser> (hl::T ("Abrir sesión"),
+                                                   currentSessionFile != juce::File() ? currentSessionFile
+                                                                                      : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+                                                   "*.avbrack");
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe] (const juce::FileChooser& fc)
+                          {
+                              const auto file = fc.getResult();
+
+                              if (safe == nullptr || ! file.existsAsFile())
+                                  return;
+
+                              safe->loadSessionFrom (file);
+                              safe->currentSessionFile = file;
+                              safe->updateSetupInfo();
+                          });
+}
+
+void MainComponent::loadSessionFrom (const juce::File& file)
+{
+    auto xml = juce::XmlDocument::parse (file);
+
+    if (xml == nullptr || xml->getTagName() != "SESION")
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                hl::T ("No se pudo abrir"),
+                                                hl::T ("El archivo no es una sesión válida de AVBLiveRack:\n") + file.getFullPathName());
+        rebuildLayerButtons();
+        showLayer (0);
+        return;
+    }
+
+    applySessionXml (*xml);
+}
+
+void MainComponent::applySessionXml (const juce::XmlElement& root)
+{
+    pending.clear();
+    failedPlugins.clear();
+    windows.clear();      // primero se cierran los editores...
+
+    auto* strips = root.getChildByName ("CANALES");
+    const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 32;
+
+    engine.resetAll (n);  // ...y despues se destruyen los plugins
+
+    if (strips != nullptr)
+    {
+        int s = 0;
+
+        for (auto* e : strips->getChildWithTagNameIterator ("CANAL"))
+        {
+            if (s >= n)
+                break;
+
+            engine.restoreStripSettings (s, *e);
+
+            for (auto* slotXml : e->getChildWithTagNameIterator ("SLOT"))
+                pending.push_back ({ s, std::make_unique<juce::XmlElement> (*slotXml) });
+
+            ++s;
+        }
+    }
+
+    totalPending = (int) pending.size();
+    selectedStrip = 0;
+    currentLayer = 0;
+    rebuildLayerButtons();
+    showLayer (0);
+    updateSetupInfo();
+    loadNextPending();
+}
+
+void MainComponent::newSession()
+{
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    auto options = juce::MessageBoxOptions::makeOptionsOkCancel (
+        juce::MessageBoxIconType::QuestionIcon,
+        hl::T ("Nueva sesión"),
+        hl::T ("Se cerrará la sesión actual y se quitarán todos los plugins. ¿Continuar?"),
+        hl::T ("Continuar"), hl::T ("Cancelar"));
+
+    juce::AlertWindow::showAsync (options, [safe] (int result)
+    {
+        if (result != 1 || safe == nullptr)
+            return;
+
+        juce::XmlElement empty ("SESION");
+        safe->currentSessionFile = juce::File();
+        safe->applySessionXml (empty);
+    });
+}
+
+void MainComponent::loadNextPending()
+{
+    if (pending.empty())
+    {
+        if (failedPlugins.size() > 0)
+        {
+            juce::AlertWindow::showMessageBoxAsync (
+                juce::MessageBoxIconType::WarningIcon,
+                hl::T ("Algunos plugins no se pudieron cargar"),
+                failedPlugins.joinIntoString ("\n"));
+            failedPlugins.clear();
+        }
+
+        for (auto& c : stripComps)
+            c->refreshState();
+
+        updateHeader();
+        return;
+    }
+
+    auto item = std::move (pending.front());
+    pending.pop_front();
+
+    juce::PluginDescription description;
+    auto* descriptionXml = item.xml->getChildByName ("PLUGIN");
+
+    if (descriptionXml == nullptr || ! description.loadFromXml (*descriptionXml))
+    {
+        failedPlugins.add (hl::T ("(plugin desconocido en el canal ") + juce::String (item.strip + 1) + ")");
+        juce::Component::SafePointer<MainComponent> safe (this);
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->loadNextPending(); });
+        return;
+    }
+
+    const bool bypass = item.xml->getBoolAttribute ("bypass", false);
+    const auto state = item.xml->getStringAttribute ("estado");
+    const int stripIndex = item.strip;
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    formatManager.createPluginInstanceAsync (description, engine.getSampleRate(), engine.getBlockSize(),
+        [safe, stripIndex, bypass, state, description] (std::unique_ptr<juce::AudioPluginInstance> instance,
+                                                        const juce::String& error)
+        {
+            if (safe == nullptr)
+                return;
+
+            const auto where = hl::T (" (canal ") + juce::String (stripIndex + 1) + ")";
+
+            if (instance == nullptr)
+            {
+                safe->failedPlugins.add (description.name + where + ": " + error);
+            }
+            else
+            {
+                juce::MemoryBlock block;
+
+                if (block.fromBase64Encoding (state) && block.getSize() > 0)
+                    instance->setStateInformation (block.getData(), (int) block.getSize());
+
+                juce::String problem;
+
+                if (safe->engine.addPlugin (stripIndex, std::move (instance), problem))
+                {
+                    auto& st = safe->engine.getStrip (stripIndex);
+                    safe->engine.setBypassed (stripIndex, st.slots.size() - 1, bypass);
+                }
+                else
+                {
+                    safe->failedPlugins.add (description.name + where + ": " + problem);
+                }
+            }
+
+            juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->loadNextPending(); });
+        });
 }
