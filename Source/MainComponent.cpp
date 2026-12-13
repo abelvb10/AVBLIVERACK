@@ -250,8 +250,10 @@ void MainComponent::showLayer (int layer)
     const int layers = juce::jmax (1, (int) layerButtons.size());
     currentLayer = juce::jlimit (0, layers - 1, layer);
 
-    if (currentLayer < (int) layerButtons.size())
-        layerButtons[(size_t) currentLayer]->setToggleState (true, juce::dontSendNotification);
+    // Mantener una sola capa iluminada incluso cuando la seleccion cambia
+    // desde codigo (por ejemplo, al restaurar una sesion o reducir canales).
+    for (int i = 0; i < (int) layerButtons.size(); ++i)
+        layerButtons[(size_t) i]->setToggleState (i == currentLayer, juce::dontSendNotification);
 
     const int first = currentLayer * hl::stripsPerLayer;
 
