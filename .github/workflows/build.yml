@@ -2,7 +2,7 @@ name: Compilar para Windows
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, "fix/**" ]
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
@@ -13,17 +13,13 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-
     steps:
       - name: Descargar el codigo
         uses: actions/checkout@v4
-
-      - name: Configurar (descarga JUCE)
+      - name: Configurar (descarga JUCE y detecta ASIO)
         run: cmake -B build
-
       - name: Compilar
         run: cmake --build build --config Release --parallel
-
       - name: Preparar el .exe
         shell: pwsh
         run: |
@@ -32,13 +28,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item $exe.FullName dist/AVBLiveRack.exe
           Get-Item dist/AVBLiveRack.exe | Format-List Name, Length
-
       - name: Guardar el .exe como descarga
         uses: actions/upload-artifact@v4
         with:
           name: AVBLiveRack-windows-x64
           path: dist/AVBLiveRack.exe
-
+          if-no-files-found: error
+          retention-days: 30
       - name: Publicar en Releases (solo con etiquetas v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
