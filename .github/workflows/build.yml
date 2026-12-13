@@ -1,0 +1,46 @@
+name: Compilar para Windows
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Descargar el codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar (descarga JUCE)
+        run: cmake -B build
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - name: Preparar el .exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build -Recurse -Filter VST3LiveHost.exe | Select-Object -First 1
+          if (-not $exe) { throw "No se encontro VST3LiveHost.exe tras compilar" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe.FullName dist/VST3LiveHost.exe
+          Get-Item dist/VST3LiveHost.exe | Format-List Name, Length
+
+      - name: Guardar el .exe como descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: VST3LiveHost-windows-x64
+          path: dist/VST3LiveHost.exe
+
+      - name: Publicar en Releases (solo con etiquetas v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/VST3LiveHost.exe
