@@ -41,6 +41,10 @@ private:
     void setPage (Page newPage);
     void rebuildLayerButtons();
     void showLayer (int layer);
+    void showCustomLayer (int index);
+    void createCustomLayerDialog();
+    void saveCustomLayersToXml (juce::XmlElement& root) const;
+    void restoreCustomLayersFromXml (const juce::XmlElement& root);
     void rebuildStripComponents();
     void layoutStrips();
     void selectStrip (int stripIndex);
@@ -95,6 +99,11 @@ private:
     // Capas (bancos de 16 canales)
     juce::Label layersTitle;
     std::vector<std::unique_ptr<juce::TextButton>> layerButtons;
+    struct CustomLayer { juce::String name; std::vector<int> channels; };
+    std::vector<CustomLayer> customLayers;
+    std::vector<std::unique_ptr<juce::TextButton>> customLayerButtons;
+    juce::TextButton addCustomLayerButton { "+ CUSTOM" };
+    int currentCustomLayer = -1;
 
     // Paginas
     juce::Component mixView, rackView, showView;
