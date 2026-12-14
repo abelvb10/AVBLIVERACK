@@ -119,7 +119,7 @@ private:
     juce::TextButton inButton, modeButton, outButton, muteButton;
     SlotComponent slots[hl::maxSlotsPerStrip];
     juce::Slider fader, gainInKnob;
-    juce::Label dbLabel, gainInLabel;
+    juce::Label dbLabel, gainInLabel, gainOutLabel;
     MeterBar inputMeter, meter;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStripComponent)
