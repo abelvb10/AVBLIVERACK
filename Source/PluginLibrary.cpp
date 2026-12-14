@@ -6,7 +6,8 @@ PluginLibrary::PluginLibrary (juce::AudioPluginFormatManager& formats, const juc
     : juce::Thread ("Escaneo de plugins"),
       formatManager (formats),
       listFile (dataDirectory.getChildFile ("plugins.xml")),
-      deadMansFile (dataDirectory.getChildFile ("escaneo-plugins.tmp"))
+      deadMansFile (dataDirectory.getChildFile ("escaneo-plugins.tmp")),
+      wavesReportFile (dataDirectory.getChildFile ("WavesScanReport.txt"))
 {
     if (listFile.existsAsFile())
         if (auto xml = juce::XmlDocument::parse (listFile))
@@ -28,6 +29,12 @@ juce::String PluginLibrary::getStatus() const
 {
     const juce::ScopedLock sl (statusLock);
     return status;
+}
+
+juce::String PluginLibrary::getWavesSummary() const
+{
+    const juce::ScopedLock sl (statusLock);
+    return wavesSummary;
 }
 
 void PluginLibrary::setStatus (const juce::String& newStatus)
@@ -97,10 +104,12 @@ void PluginLibrary::run()
                 saveList();
         }
 
-        // Waves VST3: algunos WaveShell aparecen como DLL .vst3 sueltos en
-        // Windows. Los escaneamos explícitamente además del recorrido genérico,
-        // para no depender de cómo JUCE recorra el directorio VST3.
+        // Waves VST3: enumerar todos los efectos que el WaveShell expone.
        #if JUCE_WINDOWS
+        juce::StringArray wavesReport;
+        int totalWavesEffects = 0;
+        int waveShellsChecked = 0;
+
         if (vst3Directory.isDirectory())
         {
             juce::Array<juce::File> waveShellFiles;
@@ -112,33 +121,67 @@ void PluginLibrary::run()
                 if (threadShouldExit())
                     break;
 
-                // El módulo ARA no es el WaveShell de efectos que queremos listar.
                 if (waveShell.getFileName().containsIgnoreCase ("-ARA"))
                     continue;
 
+                ++waveShellsChecked;
                 const auto waveShellPath = waveShell.getFullPathName();
+                const auto size = waveShell.getSize();
 
-                setStatus (hl::T ("Reintentando Waves WaveShell: ") + waveShell.getFileName());
-
-                // JUCE puede haber incluido el WaveShell en la lista negra
-                // durante el escaneo general. scanAndAddFile omite por completo
-                // cualquier ruta que siga en esa lista, incluso con rescan=false.
-                // Lo quitamos antes del intento explícito para permitir la carga.
+                setStatus (hl::T ("Leyendo efectos Waves: ") + waveShell.getFileName());
                 knownPlugins.removeFromBlacklist (waveShellPath);
 
                 juce::OwnedArray<juce::PluginDescription> waveTypes;
-                const bool wavesFound = knownPlugins.scanAndAddFile (waveShellPath, false,
-                                                                      waveTypes, *format);
+                const bool scanOk = knownPlugins.scanAndAddFile (waveShellPath, false,
+                                                                  waveTypes, *format);
 
-                setStatus (hl::T ("Waves WaveShell: ") + waveShell.getFileName()
-                           + " — " + juce::String (waveTypes.size())
-                           + (wavesFound ? hl::T (" efectos encontrados")
-                                         : hl::T (" efectos encontrados (JUCE no pudo cargar este WaveShell)")));
+                // scanAndAddFile devuelve todos los tipos del contenedor.
+                // Añadirlos explícitamente también evita perder entradas si
+                // una versión de KnownPluginList no las conserva al escanear.
+                for (auto* type : waveTypes)
+                {
+                    if (type != nullptr)
+                    {
+                        knownPlugins.addType (*type);
+                        ++totalWavesEffects;
+                        wavesReport.add ("  - " + type->name + " [" + type->manufacturerName
+                                         + "] UID=" + juce::String (type->uniqueId));
+                    }
+                }
 
-                // Persistir también los resultados parciales por si hay varios shells.
+                wavesReport.insert (0, waveShell.getFileName() + " | "
+                                    + juce::String (size) + " bytes | "
+                                    + juce::String (waveTypes.size()) + " efectos | "
+                                    + (scanOk ? "scan OK" : "scan sin tipos"));
                 saveList();
             }
         }
+
+        // Cuenta los efectos Waves ya guardados, incluidos los de una exploración anterior.
+        int savedWavesEffects = 0;
+        for (const auto& desc : knownPlugins.getTypes())
+            if (desc.pluginFormatName == "VST3"
+                && (desc.manufacturerName.containsIgnoreCase ("Waves")
+                    || juce::File (desc.fileOrIdentifier).getFileName().containsIgnoreCase ("WaveShell")))
+                ++savedWavesEffects;
+
+        const auto summary = "Waves: " + juce::String (savedWavesEffects)
+                           + " efectos | " + juce::String (waveShellsChecked)
+                           + " WaveShell encontrados";
+
+        {
+            const juce::ScopedLock sl (statusLock);
+            wavesSummary = summary;
+        }
+
+        wavesReport.insert (0, summary);
+        if (waveShellsChecked == 0)
+            wavesReport.add ("No se encontraron WaveShell VST3 x64 en: " + vst3Directory.getFullPathName());
+        if (waveShellsChecked > 0 && totalWavesEffects == 0)
+            wavesReport.add ("AVISO: WaveShell encontrado, pero no enumera efectos. "
+                             "Comprueba Waves Central, licencias activadas y la instalacion de los productos.");
+
+        wavesReportFile.replaceWithText (wavesReport.joinIntoString ("\r\n"));
        #endif
 
         // Quitar de la biblioteca los plugins que ya no estan instalados.
@@ -329,7 +372,12 @@ void PluginLibraryPanel::timerCallback()
     if (library.isScanning())
         statusLabel.setText (library.getStatus(), juce::dontSendNotification);
     else
-        statusLabel.setText (juce::String ((int) shown.size()) + hl::T (" plugins"), juce::dontSendNotification);
+    {
+        const auto waves = library.getWavesSummary();
+        statusLabel.setText (juce::String ((int) shown.size()) + hl::T (" plugins")
+                             + (waves.isNotEmpty() ? "  |  " + waves : juce::String()),
+                             juce::dontSendNotification);
+    }
 }
 
 void PluginLibraryPanel::changeListenerCallback (juce::ChangeBroadcaster*)
