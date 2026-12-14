@@ -57,10 +57,21 @@ MainComponent::MainComponent()
     headerName.setMinimumHorizontalScale (0.6f);
     headerName.onTextChange = [this]
     {
-        engine.getStrip (selectedStrip).name = headerName.getText();
+        engine.getStrip (selectedStrip).name = headerName.getText().trim();
         engine.touchRouting();
+        autosave();
     };
     addAndMakeVisible (headerName);
+
+    for (auto* b : { &previousChannelButton, &nextChannelButton })
+    {
+        b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        b->setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        b->setColour (juce::TextButton::buttonOnColourId, hl::colours::accent);
+        addAndMakeVisible (*b);
+    }
+    previousChannelButton.onClick = [this] { selectStrip (selectedStrip - 1); };
+    nextChannelButton.onClick = [this] { selectStrip (selectedStrip + 1); }
 
     headerInfo.setFont (juce::FontOptions (12.0f));
     headerInfo.setColour (juce::Label::textColourId, hl::colours::textDim);
@@ -197,18 +208,26 @@ void MainComponent::resized()
     auto r = getLocalBounds();
     auto header = r.removeFromTop (54);
 
-    // Nombre del canal seleccionado (grande, a la izquierda)
-    auto nameArea = header.removeFromLeft (300).reduced (10, 2);
-    headerName.setBounds (nameArea.removeFromTop (32));
+    // Las cinco vistas quedan a la izquierda; el estado ocupa el centro y
+    // el canal seleccionado permanece visible arriba a la derecha en todas ellas.
+    auto tabs = header.removeFromLeft (5 * 108).reduced (0, 9);
+    overviewTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
+    rackTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
+    showTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
+    patchTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
+    setupTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
+
+    auto channelArea = header.removeFromRight (330).reduced (6, 2);
+    auto previousArea = channelArea.removeFromLeft (28).reduced (1, 7);
+    previousChannelButton.setBounds (previousArea);
+    channelArea.removeFromLeft (4);
+    auto nextArea = channelArea.removeFromRight (28).reduced (1, 7);
+    nextChannelButton.setBounds (nextArea);
+    channelArea.removeFromRight (4);
+    auto nameArea = channelArea;
+    headerName.setBounds (nameArea.removeFromTop (30));
     headerInfo.setBounds (nameArea);
 
-    // Pestañas
-    auto tabs = header.removeFromLeft (5 * 112).reduced (0, 9);
-    overviewTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
-    rackTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
-    showTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
-    patchTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
-    setupTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
     statusLabel.setBounds (header.reduced (8, 12));
 
     const bool isOverview = (page == Page::overview);
@@ -386,6 +405,27 @@ void MainComponent::selectStrip (int stripIndex)
 {
     selectedStrip = juce::jlimit (0, engine.getNumStrips() - 1, stripIndex);
 
+    // La navegación con las flechas es global. Si el canal siguiente no
+    // pertenece a la capa visible, cambiamos al banco estándar correspondiente.
+    bool visibleInCurrentLayer = false;
+    if (currentCustomLayer >= 0 && currentCustomLayer < (int) customLayers.size())
+    {
+        const auto& channels = customLayers[(size_t) currentCustomLayer].channels;
+        visibleInCurrentLayer = std::find (channels.begin(), channels.end(), selectedStrip) != channels.end();
+    }
+    else
+    {
+        const int first = currentLayer * hl::stripsPerLayer;
+        visibleInCurrentLayer = selectedStrip >= first
+                             && selectedStrip < juce::jmin (engine.getNumStrips(), first + hl::stripsPerLayer);
+    }
+
+    if (! visibleInCurrentLayer && page == Page::overview)
+    {
+        showLayer (selectedStrip / hl::stripsPerLayer);
+        return;
+    }
+
     for (auto& c : stripComps)
         c->setSelected (c->getIndex() == selectedStrip);
 
@@ -404,6 +444,9 @@ void MainComponent::updateHeader()
                             + juce::String (st.slots.size()) + hl::T (" plugins")
                             + (st.numChannels.load() == 2 ? hl::T ("  ·  estéreo") : hl::T ("  ·  mono")),
                         juce::dontSendNotification);
+
+    previousChannelButton.setEnabled (selectedStrip > 0);
+    nextChannelButton.setEnabled (selectedStrip < engine.getNumStrips() - 1);
 }
 
 void MainComponent::updateStatus()
