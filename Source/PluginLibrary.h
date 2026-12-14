@@ -96,7 +96,7 @@ private:
     std::function<void (const juce::PluginDescription&)> onChosenCallback;
 
     juce::TextEditor searchBox;
-    juce::TextButton manufacturerModeButton { "FABRICANTE" }, categoryModeButton { "CATEGORÍA" };
+    juce::TextButton manufacturerModeButton { "FABRICANTE" }, categoryModeButton;
     juce::ListBox listBox;
     juce::Label statusLabel;
     std::vector<juce::PluginDescription> shown;
