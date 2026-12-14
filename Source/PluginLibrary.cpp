@@ -125,14 +125,35 @@ void PluginLibrary::run()
             vst3Directory.findChildFiles (waveShellFiles, juce::File::findFiles,
                                           false, "WaveShell*-VST3*_x64.vst3");
 
-            for (const auto& waveShell : waveShellFiles)
-            {
-                if (threadShouldExit())
+            // Waves puede instalar varios WaveShell de distintas revisiones.
+            // Escanearlos todos puede bloquearse en una version antigua y ademas
+            // duplicar efectos. Probamos primero la revision mas reciente y
+            // dejamos las antiguas fuera de este intento.
+            std::sort (waveShellFiles.begin(), waveShellFiles.end(),
+                       [] (const juce::File& a, const juce::File& b)
+                       {
+                           return a.getFileName() > b.getFileName();
+                       });
+
+            juce::File selectedWaveShell;
+            for (const auto& candidate : waveShellFiles)
+                if (! candidate.getFileName().containsIgnoreCase ("-ARA"))
+                {
+                    selectedWaveShell = candidate;
                     break;
+                }
 
-                if (waveShell.getFileName().containsIgnoreCase ("-ARA"))
-                    continue;
+            if (selectedWaveShell.existsAsFile())
+            {
+                for (const auto& candidate : waveShellFiles)
+                    if (! candidate.getFileName().containsIgnoreCase ("-ARA")
+                        && candidate != selectedWaveShell)
+                        wavesReport.add ("Omitido en esta prueba (version anterior): "
+                                         + candidate.getFileName());
 
+                const auto& waveShell = selectedWaveShell;
+                if (! threadShouldExit())
+                {
                 ++waveShellsChecked;
                 const auto waveShellPath = waveShell.getFullPathName();
                 const auto size = waveShell.getSize();
@@ -163,6 +184,7 @@ void PluginLibrary::run()
                                     + juce::String (waveTypes.size()) + " efectos | "
                                     + (scanOk ? "scan OK" : "scan sin tipos"));
                 saveList();
+                }
             }
         }
 
