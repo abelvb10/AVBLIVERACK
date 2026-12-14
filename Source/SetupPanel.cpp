@@ -50,12 +50,34 @@ SetupPanel::SetupPanel (juce::AudioDeviceManager& dm)
     styleButton (allChannelsButton, hl::T ("Activar todos los canales de la interfaz"));
     allChannelsButton.onClick = [this]
     {
+        auto* device = deviceManager.getCurrentAudioDevice();
+
+        if (device == nullptr)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    hl::T ("Audio"),
+                                                    hl::T ("Primero selecciona y abre un dispositivo de audio."));
+            return;
+        }
+
+        // Activar solo los canales que el driver realmente ofrece.
+        // Solicitar 128 canales a WASAPI/DirectSound suele provocar que el
+        // dispositivo rechace la configuracion y se quede sin abrir.
+        const int availableInputs  = juce::jmin (hl::maxDeviceChannels, device->getInputChannelNames().size());
+        const int availableOutputs = juce::jmin (hl::maxDeviceChannels, device->getOutputChannelNames().size());
         auto setup = deviceManager.getAudioDeviceSetup();
         setup.useDefaultInputChannels = false;
         setup.useDefaultOutputChannels = false;
-        setup.inputChannels.setRange (0, hl::maxDeviceChannels, true);
-        setup.outputChannels.setRange (0, hl::maxDeviceChannels, true);
-        deviceManager.setAudioDeviceSetup (setup, true);
+        setup.inputChannels.clear();
+        setup.outputChannels.clear();
+        setup.inputChannels.setRange (0, availableInputs, true);
+        setup.outputChannels.setRange (0, availableOutputs, true);
+
+        const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+        if (error.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    hl::T ("No se pudo abrir el dispositivo"),
+                                                    error);
     };
     addAndMakeVisible (allChannelsButton);
 
