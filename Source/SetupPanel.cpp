@@ -42,6 +42,55 @@ SetupPanel::SetupPanel (juce::AudioDeviceManager& dm)
                      &channelsInfo, &sessionInfo, &pluginsInfo })
         addAndMakeVisible (*l);
 
+    // JUCE expone WASAPI Shared y Exclusive como tipos de dispositivo separados.
+    // El selector permite cambiar entre ambos sin reiniciar AVBLiveRack.
+    wasapiModeLabel.setText ("MODO WASAPI", juce::dontSendNotification);
+    styleInfo (wasapiModeLabel);
+    addAndMakeVisible (wasapiModeLabel);
+
+    auto& deviceTypes = deviceManager.getAvailableDeviceTypes();
+    bool hasWasapiShared = false;
+    bool hasWasapiExclusive = false;
+    for (auto* type : deviceTypes)
+    {
+        const auto typeName = type->getTypeName();
+        if (typeName == "Windows Audio")
+        {
+            wasapiModeBox.addItem ("Shared (compartido)", 1);
+            hasWasapiShared = true;
+        }
+        else if (typeName == "Windows Audio (Exclusive Mode)")
+        {
+            wasapiModeBox.addItem ("Exclusive (exclusivo)", 2);
+            hasWasapiExclusive = true;
+        }
+    }
+
+    if (hasWasapiShared || hasWasapiExclusive)
+    {
+        const auto currentType = deviceManager.getCurrentAudioDeviceType();
+        if (currentType == "Windows Audio")
+            wasapiModeBox.setSelectedId (1, juce::dontSendNotification);
+        else if (currentType == "Windows Audio (Exclusive Mode)")
+            wasapiModeBox.setSelectedId (2, juce::dontSendNotification);
+        else
+            wasapiModeBox.setSelectedId (hasWasapiShared ? 1 : 2, juce::dontSendNotification);
+
+        wasapiModeBox.onChange = [this]
+        {
+            const auto id = wasapiModeBox.getSelectedId();
+            const auto typeName = id == 1 ? juce::String ("Windows Audio")
+                                          : juce::String ("Windows Audio (Exclusive Mode)");
+            deviceManager.setCurrentAudioDeviceType (typeName, true);
+        };
+        addAndMakeVisible (wasapiModeBox);
+    }
+    else
+    {
+        wasapiModeLabel.setVisible (false);
+        wasapiModeBox.setVisible (false);
+    }
+
     selector.setSize (540, 760);
     selectorViewport.setViewedComponent (&selector, false);
     selectorViewport.setScrollBarsShown (true, false);
@@ -130,6 +179,10 @@ void SetupPanel::resized()
     // Columna izquierda: audio
     auto left = area.removeFromLeft (550);
     audioTitle.setBounds (left.removeFromTop (22));
+    auto wasapiRow = left.removeFromTop (30);
+    wasapiModeLabel.setBounds (wasapiRow.removeFromLeft (105));
+    wasapiModeBox.setBounds (wasapiRow.removeFromLeft (230).reduced (0, 2));
+    left.removeFromTop (4);
     allChannelsButton.setBounds (left.removeFromBottom (30));
     left.removeFromBottom (6);
     selectorViewport.setBounds (left);
