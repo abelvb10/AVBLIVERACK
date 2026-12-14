@@ -303,8 +303,9 @@ void ChannelStripComponent::resized()
     area.removeFromTop (10); // numero de canal
     nameLabel.setBounds (area.removeFromTop (18));
     area.removeFromTop (2);
-    inputMeter.setBounds (area.removeFromTop (30).reduced (2, 1));
-    gainInKnob.setBounds (area.removeFromTop (57).reduced (2, 0));
+    // Medidor IN vertical, visible incluso en los strips compactos.
+    inputMeter.setBounds (area.removeFromTop (62).reduced (5, 1));
+    gainInKnob.setBounds (area.removeFromTop (45).reduced (2, 0));
     gainInLabel.setBounds (area.removeFromTop (10));
 
     area.removeFromTop (3);
@@ -317,7 +318,7 @@ void ChannelStripComponent::resized()
 
     // Reservar la zona inferior para la salida. Los slots ocupan el espacio
     // intermedio disponible y se reparten para formar el rack vertical.
-    const int outputSectionHeight = 17 + 3 + 18 + 3 + 10 + 57 + 10 + 30 + 5;
+    const int outputSectionHeight = 17 + 3 + 18 + 3 + 10 + 45 + 10 + 62 + 5;
     auto outputArea = area.removeFromBottom (juce::jmin (area.getHeight(), outputSectionHeight));
     area.removeFromBottom (3);
 
@@ -340,9 +341,10 @@ void ChannelStripComponent::resized()
     muteButton.setBounds (outputArea.removeFromTop (18));
     outputArea.removeFromTop (3);
     gainOutLabel.setBounds (outputArea.removeFromTop (10));
-    fader.setBounds (outputArea.removeFromTop (57).reduced (2, 0));
+    fader.setBounds (outputArea.removeFromTop (45).reduced (2, 0));
     dbLabel.setBounds (outputArea.removeFromTop (10));
-    meter.setBounds (outputArea.removeFromTop (30).reduced (2, 1));
+    // Medidor OUT con la misma altura que el medidor de entrada.
+    meter.setBounds (outputArea.removeFromTop (62).reduced (5, 1));
 }
 
 void ChannelStripComponent::setSelected (bool shouldBeSelected)
