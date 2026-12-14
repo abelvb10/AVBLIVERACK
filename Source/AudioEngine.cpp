@@ -93,7 +93,8 @@ void AudioEngine::resetStrip (int index)
     if (index < hl::maxDeviceChannels)
         setBit (st.outputMask[0], index, true);
 
-    st.gain.store (1.0f);
+    st.inputGain.store (1.0f);
+    st.outputGain.store (1.0f);
     st.muted.store (false);
     st.lastGain = 1.0f;
     ++routingVersion;
@@ -364,7 +365,8 @@ std::unique_ptr<juce::XmlElement> AudioEngine::createStripsXml()
 
         e->setAttribute ("nombre", st.name);
         e->setAttribute ("canales", st.numChannels.load());
-        e->setAttribute ("ganancia", (double) st.gain.load());
+        e->setAttribute ("ganancia", (double) st.outputGain.load());
+        e->setAttribute ("gananciaEntrada", (double) st.inputGain.load());
         e->setAttribute ("mute", st.muted.load());
         e->setAttribute ("in0", st.inputSource[0].load());
         e->setAttribute ("in1", st.inputSource[1].load());
@@ -397,8 +399,9 @@ void AudioEngine::restoreStripSettings (int stripIndex, const juce::XmlElement& 
 
     st.name = xml.getStringAttribute ("nombre", st.name);
     st.numChannels.store (juce::jlimit (1, 2, xml.getIntAttribute ("canales", 1)));
-    st.gain.store ((float) xml.getDoubleAttribute ("ganancia", 1.0));
-    st.lastGain = st.gain.load();
+    st.outputGain.store ((float) xml.getDoubleAttribute ("ganancia", 1.0));
+    st.inputGain.store ((float) xml.getDoubleAttribute ("gananciaEntrada", 1.0));
+    st.lastGain = st.outputGain.load();
     st.muted.store (xml.getBoolAttribute ("mute", false));
 
     for (int ch = 0; ch < 2; ++ch)
@@ -520,6 +523,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in,
             else
                 juce::FloatVectorOperations::clear (w[c], numSamples);
 
+            const float preGain = st.inputGain.load();
+            if (! juce::exactlyEqual (preGain, 1.0f))
+                juce::FloatVectorOperations::multiply (w[c], preGain, numSamples);
             storePeak (st.inPeak[c], peakOf (w[c], numSamples));
         }
 
@@ -535,7 +541,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in,
         }
 
         // 3) Fader y mute (con rampa para evitar clics)
-        const float target = st.muted.load() ? 0.0f : st.gain.load();
+        const float target = st.muted.load() ? 0.0f : st.outputGain.load();
 
         if (! juce::exactlyEqual (target, 1.0f) || ! juce::exactlyEqual (st.lastGain, 1.0f))
         {
