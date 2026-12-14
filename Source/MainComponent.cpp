@@ -71,7 +71,7 @@ MainComponent::MainComponent()
         addAndMakeVisible (*b);
     }
     previousChannelButton.onClick = [this] { selectStrip (selectedStrip - 1); };
-    nextChannelButton.onClick = [this] { selectStrip (selectedStrip + 1); }
+    nextChannelButton.onClick = [this] { selectStrip (selectedStrip + 1); };
 
     headerInfo.setFont (juce::FontOptions (12.0f));
     headerInfo.setColour (juce::Label::textColourId, hl::colours::textDim);
