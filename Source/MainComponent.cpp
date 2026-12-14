@@ -238,7 +238,15 @@ void MainComponent::resized()
     left.removeFromTop (2);
 
     for (auto& b : layerButtons) b->setBounds (left.removeFromTop (40).reduced (6, 3));
-    for (auto& b : customLayerButtons) b->setBounds (left.removeFromTop (40).reduced (6, 3));
+    for (size_t i = 0; i < customLayerButtons.size(); ++i)
+    {
+        auto row = left.removeFromTop (40).reduced (3, 3);
+        auto controls = row.removeFromRight (48);
+        customLayerButtons[i]->setBounds (row);
+        customLayerUpButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
+        customLayerDownButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
+        customLayerDeleteButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
+    }
     addCustomLayerButton.setBounds (left.removeFromTop (40).reduced (4, 3));
 
     libraryPanel.setBounds (right);
@@ -279,6 +287,9 @@ void MainComponent::setPage (Page newPage)
     layersTitle.setVisible (page == Page::overview);
     for (auto& b : layerButtons) b->setVisible (page == Page::overview);
     for (auto& b : customLayerButtons) b->setVisible (page == Page::overview);
+    for (auto& b : customLayerUpButtons) b->setVisible (page == Page::overview);
+    for (auto& b : customLayerDownButtons) b->setVisible (page == Page::overview);
+    for (auto& b : customLayerDeleteButtons) b->setVisible (page == Page::overview);
     addCustomLayerButton.setVisible (page == Page::overview);
 
     rackView.setVisible (page == Page::rack);
@@ -304,7 +315,13 @@ void MainComponent::rebuildLayerButtons()
 {
     layerButtons.clear();
     for (auto& b : customLayerButtons) removeChildComponent (b.get());
+    for (auto& b : customLayerUpButtons) removeChildComponent (b.get());
+    for (auto& b : customLayerDownButtons) removeChildComponent (b.get());
+    for (auto& b : customLayerDeleteButtons) removeChildComponent (b.get());
     customLayerButtons.clear();
+    customLayerUpButtons.clear();
+    customLayerDownButtons.clear();
+    customLayerDeleteButtons.clear();
 
     const int n = engine.getNumStrips();
     const int layers = (n + hl::stripsPerLayer - 1) / hl::stripsPerLayer;
@@ -340,6 +357,20 @@ void MainComponent::rebuildLayerButtons()
         b->setVisible (page == Page::overview);
         addAndMakeVisible (*b);
         customLayerButtons.push_back (std::move (b));
+
+        auto makeControl = [this] (const juce::String& text, std::function<void()> action)
+        {
+            auto control = std::make_unique<juce::TextButton> (text);
+            control->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+            control->setColour (juce::TextButton::textColourOffId, hl::colours::textDim);
+            control->onClick = std::move (action);
+            control->setVisible (page == Page::overview);
+            addAndMakeVisible (*control);
+            return control;
+        };
+        customLayerUpButtons.push_back (makeControl ("^", [this, i] { moveCustomLayer (i, -1); }));
+        customLayerDownButtons.push_back (makeControl ("v", [this, i] { moveCustomLayer (i, 1); }));
+        customLayerDeleteButtons.push_back (makeControl ("x", [this, i] { deleteCustomLayer (i); }));
     }
 
     resized();
@@ -1076,6 +1107,48 @@ void MainComponent::createCustomLayerDialog()
             }
             else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                           "Custom Layer", "No hay canales válidos.");
+        }
+        delete w;
+    }));
+}
+
+void MainComponent::moveCustomLayer (int index, int offset)
+{
+    const int target = index + offset;
+    if (! juce::isPositiveAndBelow (index, (int) customLayers.size())
+        || ! juce::isPositiveAndBelow (target, (int) customLayers.size()))
+        return;
+
+    std::swap (customLayers[(size_t) index], customLayers[(size_t) target]);
+    if (currentCustomLayer == index) currentCustomLayer = target;
+    else if (currentCustomLayer == target) currentCustomLayer = index;
+
+    rebuildLayerButtons();
+    if (currentCustomLayer >= 0) showCustomLayer (currentCustomLayer);
+    autosave();
+}
+
+void MainComponent::deleteCustomLayer (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) customLayers.size())) return;
+
+    auto* w = new juce::AlertWindow ("Eliminar Custom Layer",
+                                     "¿Quieres eliminar la capa personalizada '" + customLayers[(size_t) index].name + "'?",
+                                     juce::MessageBoxIconType::WarningIcon);
+    w->addButton ("ELIMINAR", 1);
+    w->addButton ("CANCELAR", 0);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MainComponent> (this), w, index] (int result)
+    {
+        if (safe == nullptr) { delete w; return; }
+        if (result == 1 && juce::isPositiveAndBelow (index, (int) safe->customLayers.size()))
+        {
+            safe->customLayers.erase (safe->customLayers.begin() + index);
+            if (safe->currentCustomLayer == index) safe->currentCustomLayer = -1;
+            else if (safe->currentCustomLayer > index) --safe->currentCustomLayer;
+            safe->rebuildLayerButtons();
+            if (safe->currentCustomLayer >= 0) safe->showCustomLayer (safe->currentCustomLayer);
+            else safe->showLayer (safe->currentLayer);
+            safe->autosave();
         }
         delete w;
     }));
