@@ -491,27 +491,27 @@ juce::String PluginLibraryPanel::getCategoryFor (const juce::PluginDescription& 
 {
     const auto source = (d.category + " " + d.name + " " + d.manufacturerName).toLowerCase();
     if (source.contains ("equal") || source.contains (" eq ") || source.startsWith ("eq ") || source.endsWith (" eq") || source.contains ("filter"))
-        return "Ecualizadores y filtros";
+        return hl::T ("Ecualizadores y filtros");
     if (source.contains ("compress") || source.contains ("limiter") || source.contains ("gate")
         || source.contains ("dynamics") || source.contains ("expander") || source.contains ("distress"))
-        return "Dinámica";
+        return hl::T ("Dinámica");
     if (source.contains ("reverb") || source.contains ("room") || source.contains ("hall"))
-        return "Reverbs";
+        return hl::T ("Reverbs");
     if (source.contains ("delay") || source.contains ("echo"))
-        return "Delays";
+        return hl::T ("Delays");
     if (source.contains ("tune") || source.contains ("pitch") || source.contains ("vocal") || source.contains ("autotune"))
-        return "Afinación y voz";
+        return hl::T ("Afinación y voz");
     if (source.contains ("chorus") || source.contains ("flanger") || source.contains ("phaser")
         || source.contains ("modulation") || source.contains ("stereo"))
-        return "Modulación y estéreo";
+        return hl::T ("Modulación y estéreo");
     if (source.contains ("saturat") || source.contains ("distort") || source.contains ("fuzz")
         || source.contains ("drive") || source.contains ("exciter"))
-        return "Saturación y distorsión";
+        return hl::T ("Saturación y distorsión");
     if (source.contains ("meter") || source.contains ("analy") || source.contains ("utility"))
-        return "Medición y utilidades";
+        return hl::T ("Medición y utilidades");
     if (d.category.isNotEmpty())
         return d.category;
-    return "Otros";
+    return hl::T ("Otros");
 }
 
 void PluginLibraryPanel::setGroupingMode (bool byManufacturer)
