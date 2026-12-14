@@ -91,6 +91,11 @@ MainComponent::MainComponent()
     layersTitle.setColour (juce::Label::textColourId, hl::colours::textDim);
     layersTitle.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (layersTitle);
+    addCustomLayerButton.setButtonText ("+ CUSTOM");
+    addCustomLayerButton.setColour (juce::TextButton::buttonColourId, hl::colours::header);
+    addCustomLayerButton.setColour (juce::TextButton::textColourOffId, hl::colours::text);
+    addCustomLayerButton.onClick = [this] { createCustomLayerDialog(); };
+    addAndMakeVisible (addCustomLayerButton);
 
     // --- Paginas ---
     addAndMakeVisible (mixView);
@@ -213,10 +218,9 @@ void MainComponent::resized()
     layersTitle.setBounds (left.removeFromTop (28));
     left.removeFromTop (2);
 
-    for (auto& b : layerButtons)
-    {
-        b->setBounds (left.removeFromTop (40).reduced (6, 3));
-    }
+    for (auto& b : layerButtons) b->setBounds (left.removeFromTop (40).reduced (6, 3));
+    for (auto& b : customLayerButtons) b->setBounds (left.removeFromTop (40).reduced (6, 3));
+    addCustomLayerButton.setBounds (left.removeFromTop (40).reduced (4, 3));
 
     libraryPanel.setBounds (right);
     mixView.setBounds (r);
@@ -254,8 +258,9 @@ void MainComponent::setPage (Page newPage)
     mixView.setVisible (page == Page::overview);
     libraryPanel.setVisible (page == Page::overview);
     layersTitle.setVisible (page == Page::overview);
-    for (auto& b : layerButtons)
-        b->setVisible (page == Page::overview);
+    for (auto& b : layerButtons) b->setVisible (page == Page::overview);
+    for (auto& b : customLayerButtons) b->setVisible (page == Page::overview);
+    addCustomLayerButton.setVisible (page == Page::overview);
 
     rackView.setVisible (page == Page::rack);
     showView.setVisible (page == Page::show);
@@ -279,6 +284,8 @@ void MainComponent::setPage (Page newPage)
 void MainComponent::rebuildLayerButtons()
 {
     layerButtons.clear();
+    for (auto& b : customLayerButtons) removeChildComponent (b.get());
+    customLayerButtons.clear();
 
     const int n = engine.getNumStrips();
     const int layers = (n + hl::stripsPerLayer - 1) / hl::stripsPerLayer;
@@ -309,6 +316,7 @@ void MainComponent::showLayer (int layer)
 {
     const int layers = juce::jmax (1, (int) layerButtons.size());
     currentLayer = juce::jlimit (0, layers - 1, layer);
+    currentCustomLayer = -1;
 
     // Mantener una sola capa iluminada incluso cuando la seleccion cambia
     // desde codigo (por ejemplo, al restaurar una sesion o reducir canales).
@@ -344,7 +352,7 @@ void MainComponent::rebuildStripComponents()
 
 void MainComponent::layoutStrips()
 {
-    const int w = juce::jmax (40, mixView.getWidth() / hl::stripsPerLayer);
+    const int w = juce::jmax (40, mixView.getWidth() / juce::jmax (1, (int) stripComps.size()));
     int x = 0;
 
     for (auto& c : stripComps)
@@ -627,6 +635,7 @@ std::unique_ptr<juce::XmlElement> MainComponent::createSessionXml()
     auto root = std::make_unique<juce::XmlElement> ("SESION");
     root->setAttribute ("version", 1);
     root->addChildElement (engine.createStripsXml().release());
+    saveCustomLayersToXml (*root);
     return root;
 }
 
@@ -741,6 +750,7 @@ void MainComponent::applySessionXml (const juce::XmlElement& root)
     rackEditorPlugin = nullptr;
     windows.clear();      // primero se cierran los editores...
 
+    restoreCustomLayersFromXml (root);
     auto* strips = root.getChildByName ("CANALES");
     const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 32;
 
