@@ -231,7 +231,7 @@ void MainComponent::resized()
     statusLabel.setBounds (header.reduced (8, 12));
 
     const bool isOverview = (page == Page::overview);
-    auto left = isOverview ? r.removeFromLeft (76) : juce::Rectangle<int>();
+    auto left = isOverview ? r.removeFromLeft (112) : juce::Rectangle<int>();
     auto right = isOverview ? r.removeFromRight (250) : juce::Rectangle<int>();
 
     layersTitle.setBounds (left.removeFromTop (28));
