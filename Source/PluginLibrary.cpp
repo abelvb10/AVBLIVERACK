@@ -68,6 +68,15 @@ void PluginLibrary::run()
                                        .getChildFile ("VST3");
         if (vst3Directory.isDirectory())
             searchPaths.add (vst3Directory);
+
+        // Tambien contempla la ruta VST3 de 32 bits de Windows.
+        const auto programFilesX86 = juce::SystemStats::getEnvironmentVariable (
+            "ProgramFiles(x86)", "C:\\Program Files (x86)");
+        const auto vst3DirectoryX86 = juce::File (programFilesX86)
+                                          .getChildFile ("Common Files")
+                                          .getChildFile ("VST3");
+        if (vst3DirectoryX86.isDirectory())
+            searchPaths.add (vst3DirectoryX86);
        #endif
 
         juce::PluginDirectoryScanner scanner (knownPlugins, *format,
