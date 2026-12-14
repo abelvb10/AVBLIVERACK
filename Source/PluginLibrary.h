@@ -16,21 +16,36 @@ public:
     PluginLibrary (juce::AudioPluginFormatManager& formats, const juce::File& dataDirectory);
     ~PluginLibrary() override;
 
+    /** La primera llamada (arranque) respeta los plugins que fallaron antes;
+        las siguientes (boton "buscar plugins") los vuelven a intentar. */
     void startScan();
     bool isScanning() const noexcept             { return scanning.load(); }
     juce::String getStatus() const;
     juce::String getWavesSummary() const;
     juce::KnownPluginList& getList() noexcept    { return knownPlugins; }
 
+    // Modo "escaner": el programa se relanza a si mismo con --avb-scan para
+    // cargar UN plugin en un proceso aparte. Si el plugin se cuelga o se cae,
+    // solo muere ese proceso y el escaneo continua con el resto.
+    static bool isScanWorkerCommand (const juce::String& commandLine);
+    static int runScanWorker (const juce::String& commandLine);
+
 private:
     void run() override;
     void setStatus (const juce::String&);
     void saveList();
+    void loadFailures();
+    void saveFailures();
+    void addFailure (const juce::String& file, const juce::String& reason);
+    bool scanOneFile (juce::AudioPluginFormat&, const juce::String& file,
+                      juce::OwnedArray<juce::PluginDescription>& found, juce::String& reason);
 
     juce::AudioPluginFormatManager& formatManager;
     juce::KnownPluginList knownPlugins;
-    juce::File listFile, deadMansFile, wavesReportFile;
+    juce::File dataDir, listFile, failuresFile, wavesReportFile;
     juce::String wavesSummary;
+    juce::StringArray failures;          // "archivo|motivo"
+    bool startedOnce = false;
 
     std::atomic<bool> scanning { false };
     mutable juce::CriticalSection statusLock;

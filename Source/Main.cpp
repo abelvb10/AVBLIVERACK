@@ -1,5 +1,6 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "MainComponent.h"
+#include "PluginLibrary.h"
 
 class AVBLiveRackApplication : public juce::JUCEApplication
 {
@@ -8,10 +9,22 @@ public:
 
     const juce::String getApplicationName() override       { return "AVBLiveRack"; }
     const juce::String getApplicationVersion() override    { return "0.2.0"; }
-    bool moreThanOneInstanceAllowed() override             { return false; }
-
-    void initialise (const juce::String&) override
+    // El escaner de plugins relanza el programa varias veces a la vez: esas copias si se permiten.
+    bool moreThanOneInstanceAllowed() override
     {
+        return PluginLibrary::isScanWorkerCommand (getCommandLineParameters());
+    }
+
+    void initialise (const juce::String& commandLine) override
+    {
+        // Modo escaner: carga UN plugin, escribe lo que contiene y termina (sin ventana).
+        if (PluginLibrary::isScanWorkerCommand (commandLine))
+        {
+            setApplicationReturnValue (PluginLibrary::runScanWorker (commandLine));
+            quit();
+            return;
+        }
+
         // Tema oscuro para toda la aplicacion (menus, desplegables, selector de audio...)
         lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
         lookAndFeel.setColour (juce::PopupMenu::backgroundColourId, hl::colours::panel);

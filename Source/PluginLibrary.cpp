@@ -1,28 +1,68 @@
 #include "PluginLibrary.h"
 #include <algorithm>
 
+namespace
+{
+    const char* workerFlag = "--avb-scan";
+
+    bool isWaveShell (const juce::String& file)
+    {
+        return juce::File (file).getFileName().containsIgnoreCase ("WaveShell");
+    }
+
+    bool isAraVariant (const juce::String& file)
+    {
+        return isWaveShell (file) && juce::File (file).getFileName().containsIgnoreCase ("-ARA");
+    }
+
+    bool isWavesType (const juce::PluginDescription& d)
+    {
+        return d.pluginFormatName == "VST3"
+               && (d.manufacturerName.containsIgnoreCase ("Waves")
+                   || juce::File (d.fileOrIdentifier).getFileName().containsIgnoreCase ("WaveShell"));
+    }
+}
+
 //==============================================================================
 PluginLibrary::PluginLibrary (juce::AudioPluginFormatManager& formats, const juce::File& dataDirectory)
     : juce::Thread ("Escaneo de plugins"),
       formatManager (formats),
+      dataDir (dataDirectory),
       listFile (dataDirectory.getChildFile ("plugins.xml")),
-      deadMansFile (dataDirectory.getChildFile ("escaneo-plugins.tmp")),
+      failuresFile (dataDirectory.getChildFile ("plugins-fallidos.txt")),
       wavesReportFile (dataDirectory.getChildFile ("WavesScanReport.txt"))
 {
     if (listFile.existsAsFile())
         if (auto xml = juce::XmlDocument::parse (listFile))
             knownPlugins.recreateFromXml (*xml);
+
+    // La "lista negra" de JUCE ya no se usa (era lo que dejaba fuera los WaveShell):
+    // los fallos se gestionan en plugins-fallidos.txt y se reintentan desde SETUP.
+    for (const auto& blacklisted : knownPlugins.getBlacklistedFiles())
+        knownPlugins.removeFromBlacklist (blacklisted);
+
+    loadFailures();
 }
 
 PluginLibrary::~PluginLibrary()
 {
-    stopThread (10000);
+    stopThread (15000);
 }
 
 void PluginLibrary::startScan()
 {
-    if (! isThreadRunning())
-        startThread (juce::Thread::Priority::low);
+    if (isThreadRunning())
+        return;
+
+    // Pulsacion manual de "buscar plugins": se vuelve a intentar lo que fallo.
+    if (startedOnce)
+    {
+        failures.clear();
+        saveFailures();
+    }
+
+    startedOnce = true;
+    startThread (juce::Thread::Priority::low);
 }
 
 juce::String PluginLibrary::getStatus() const
@@ -49,174 +89,307 @@ void PluginLibrary::saveList()
         xml->writeTo (listFile);
 }
 
+void PluginLibrary::loadFailures()
+{
+    failures.clear();
+
+    if (failuresFile.existsAsFile())
+        failures.addLines (failuresFile.loadFileAsString());
+
+    failures.removeEmptyStrings();
+}
+
+void PluginLibrary::saveFailures()
+{
+    failuresFile.replaceWithText (failures.joinIntoString ("\n"));
+}
+
+void PluginLibrary::addFailure (const juce::String& file, const juce::String& reason)
+{
+    failures.add (file + "|" + reason);
+    saveFailures();
+}
+
+//==============================================================================
+// Escaneo de un plugin en un proceso aparte
+
+bool PluginLibrary::isScanWorkerCommand (const juce::String& commandLine)
+{
+    return commandLine.contains (workerFlag);
+}
+
+int PluginLibrary::runScanWorker (const juce::String& commandLine)
+{
+    // Argumentos: --avb-scan <formato> <archivo del plugin> <archivo XML de salida>
+    const auto args = juce::StringArray::fromTokens (commandLine, true);
+    const int at = args.indexOf (workerFlag);
+
+    if (at < 0 || args.size() < at + 4)
+        return 2;
+
+    const auto formatName = args[at + 1].unquoted();
+    const auto pluginPath = args[at + 2].unquoted();
+    const juce::File outFile (args[at + 3].unquoted());
+
+    juce::AudioPluginFormatManager manager;
+    juce::addDefaultFormatsToManager (manager);
+
+    for (int i = 0; i < manager.getNumFormats(); ++i)
+    {
+        auto* format = manager.getFormat (i);
+
+        if (format->getName() != formatName)
+            continue;
+
+        juce::OwnedArray<juce::PluginDescription> found;
+        format->findAllTypesForFile (found, pluginPath);
+
+        juce::XmlElement root ("TIPOS");
+
+        for (auto* d : found)
+            if (auto xml = d->createXml())
+                root.addChildElement (xml.release());
+
+        return root.writeTo (outFile) ? 0 : 3;
+    }
+
+    return 4;
+}
+
+bool PluginLibrary::scanOneFile (juce::AudioPluginFormat& format, const juce::String& file,
+                                 juce::OwnedArray<juce::PluginDescription>& found, juce::String& reason)
+{
+    const auto outFile = dataDir.getChildFile ("escaneo-"
+                                               + juce::String::toHexString (juce::Time::getHighResolutionTicks())
+                                               + ".xml");
+    outFile.deleteFile();
+
+    juce::ChildProcess child;
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+
+    // (JUCE entrecomilla solo los argumentos que llevan espacios)
+    if (! child.start (juce::StringArray { exe, workerFlag, format.getName(), file, outFile.getFullPathName() }, 0))
+    {
+        reason = hl::T ("no se pudo lanzar el escáner");
+        return false;
+    }
+
+    // Los WaveShell cargan cientos de plugins de golpe y pueden tardar muchos minutos.
+    const double timeoutSeconds = isWaveShell (file) ? 30.0 * 60.0 : 120.0;
+    const double started = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+
+    while (child.isRunning())
+    {
+        const double elapsed = juce::Time::getMillisecondCounterHiRes() / 1000.0 - started;
+
+        if (threadShouldExit() || elapsed > timeoutSeconds)
+        {
+            child.kill();
+            outFile.deleteFile();
+            reason = threadShouldExit() ? hl::T ("cancelado")
+                                        : hl::T ("tiempo agotado: se colgó al cargarlo");
+            return false;
+        }
+
+        setStatus (hl::T ("Escaneando: ") + juce::File (file).getFileNameWithoutExtension()
+                   + " (" + juce::String ((int) elapsed) + " s)"
+                   + (isWaveShell (file) ? hl::T ("  - los WaveShell pueden tardar varios minutos") : juce::String()));
+        wait (250);
+    }
+
+    const auto exitCode = child.getExitCode();
+    auto xml = juce::XmlDocument::parse (outFile);
+    outFile.deleteFile();
+
+    if (exitCode != 0 || xml == nullptr)
+    {
+        reason = hl::T ("el plugin se cerró al cargarlo (código ") + juce::String ((int) exitCode) + ")";
+        return false;
+    }
+
+    for (auto* e : xml->getChildIterator())
+    {
+        auto d = std::make_unique<juce::PluginDescription>();
+
+        if (d->loadFromXml (*e))
+            found.add (d.release());
+    }
+
+    if (found.isEmpty())
+    {
+        reason = hl::T ("no expone ningún plugin");
+        return false;
+    }
+
+    return true;
+}
+
+//==============================================================================
 void PluginLibrary::run()
 {
     scanning.store (true);
 
-    // Crear el informe antes de iniciar el escaneo general. Así siempre queda
-    // constancia del inicio, incluso si un plugin bloquea o interrumpe el escaneo.
-    wavesReportFile.getParentDirectory().createDirectory();
-    wavesReportFile.replaceWithText (
-        "AVBLiveRack - diagnostico de escaneo Waves\\r\\n"
-        "Ruta: " + wavesReportFile.getFullPathName()
-        + "\\r\\nEstado: escaneo iniciado; el resultado final se añadira al terminar.\\r\\n");
+    // El informe se crea al empezar: si algo se interrumpe, queda constancia.
+    juce::StringArray wavesReport;
+    int wavesShellsFound = 0;
 
-    setStatus (hl::T ("Buscando y verificando todos los plugins VST3..."));
-
-    for (int i = 0; i < formatManager.getNumFormats() && ! threadShouldExit(); ++i)
+    auto writeWavesReport = [this, &wavesReport] (const juce::String& summary)
     {
-        auto* format = formatManager.getFormat (i);
+        juce::StringArray lines;
+        lines.add (summary);
+        lines.addArray (wavesReport);
+        wavesReportFile.getParentDirectory().createDirectory();
+        wavesReportFile.replaceWithText (lines.joinIntoString ("\r\n"));
+    };
+
+    auto currentWavesSummary = [this, &wavesShellsFound]
+    {
+        int effects = 0;
+
+        for (const auto& d : knownPlugins.getTypes())
+            if (isWavesType (d))
+                ++effects;
+
+        return "Waves: " + juce::String (effects) + " efectos | " + juce::String (wavesShellsFound) + " WaveShell encontrados";
+    };
+
+    writeWavesReport (hl::T ("Escaneo iniciado..."));
+    setStatus (hl::T ("Buscando plugins VST3..."));
+
+    for (int f = 0; f < formatManager.getNumFormats() && ! threadShouldExit(); ++f)
+    {
+        auto* format = formatManager.getFormat (f);
 
         if (format->getName() != "VST3")
             continue;
 
-        // Waves instala WaveShell como VST3 en la carpeta comun de Windows.
-        // La añadimos explicitamente por si la lista de ubicaciones por defecto
-        // del host o la configuracion del sistema no la incluye.
         auto searchPaths = format->getDefaultLocationsToSearch();
 
        #if JUCE_WINDOWS
         const auto programFiles = juce::SystemStats::getEnvironmentVariable (
-            "ProgramW6432",
-            juce::SystemStats::getEnvironmentVariable ("ProgramFiles", "C:\\Program Files"));
-        const auto vst3Directory = juce::File (programFiles)
-                                       .getChildFile ("Common Files")
-                                       .getChildFile ("VST3");
+            "ProgramW6432", juce::SystemStats::getEnvironmentVariable ("ProgramFiles", "C:\\Program Files"));
+        const auto vst3Directory = juce::File (programFiles).getChildFile ("Common Files").getChildFile ("VST3");
+
         if (vst3Directory.isDirectory())
             searchPaths.add (vst3Directory);
 
-        // Tambien contempla la ruta VST3 de 32 bits de Windows.
-        const auto programFilesX86 = juce::SystemStats::getEnvironmentVariable (
-            "ProgramFiles(x86)", "C:\\Program Files (x86)");
-        const auto vst3DirectoryX86 = juce::File (programFilesX86)
-                                          .getChildFile ("Common Files")
-                                          .getChildFile ("VST3");
+        const auto programFilesX86 = juce::SystemStats::getEnvironmentVariable ("ProgramFiles(x86)", "C:\\Program Files (x86)");
+        const auto vst3DirectoryX86 = juce::File (programFilesX86).getChildFile ("Common Files").getChildFile ("VST3");
+
         if (vst3DirectoryX86.isDirectory())
             searchPaths.add (vst3DirectoryX86);
        #endif
 
-        juce::PluginDirectoryScanner scanner (knownPlugins, *format,
-                                              searchPaths,
-                                              true, deadMansFile, false);
-        juce::String current;
-        int count = 0;
+        auto files = format->searchPathsForPlugins (searchPaths, true, false);
+        files.removeDuplicates (false);
 
-        // false fuerza a JUCE a volver a inspeccionar tambien los plugins ya
-        // presentes en plugins.xml. Es importante para WaveShell: una entrada
-        // antigua o incompleta no debe impedir que se vuelva a descubrir.
-        while (! threadShouldExit() && scanner.scanNextFile (false, current))
+        // Los WaveShell se dejan para el final (tardan mucho) y ordenados por version.
+        std::stable_sort (files.begin(), files.end(), [] (const juce::String& a, const juce::String& b)
         {
-            ++count;
-            setStatus (hl::T ("Escaneando: ") + current);
+            const bool as = isWaveShell (a), bs = isWaveShell (b);
+            return as != bs ? ! as : (as && a.compareNatural (b) < 0);
+        });
 
-            if (count % 20 == 0)
-                saveList();
-        }
+        juce::StringArray failedFiles;
 
-        // Waves VST3: enumerar todos los efectos que el WaveShell expone.
-       #if JUCE_WINDOWS
-        juce::StringArray wavesReport;
-        int totalWavesEffects = 0;
-        int waveShellsChecked = 0;
+        for (const auto& fl : failures)
+            failedFiles.add (fl.upToFirstOccurrenceOf ("|", false, false));
 
-        if (vst3Directory.isDirectory())
+        int done = 0;
+
+        for (const auto& file : files)
         {
-            juce::Array<juce::File> waveShellFiles;
-            vst3Directory.findChildFiles (waveShellFiles, juce::File::findFiles,
-                                          false, "WaveShell*-VST3*_x64.vst3");
+            if (threadShouldExit())
+                break;
 
-            // Waves puede instalar varios WaveShell de distintas revisiones.
-            // Escanearlos todos puede bloquearse en una version antigua y ademas
-            // duplicar efectos. Probamos primero la revision mas reciente y
-            // dejamos las antiguas fuera de este intento.
-            std::sort (waveShellFiles.begin(), waveShellFiles.end(),
-                       [] (const juce::File& a, const juce::File& b)
-                       {
-                           return a.getFileName() > b.getFileName();
-                       });
+            ++done;
+            const bool shell = isWaveShell (file);
 
-            juce::File selectedWaveShell;
-            for (const auto& candidate : waveShellFiles)
-                if (! candidate.getFileName().containsIgnoreCase ("-ARA"))
-                {
-                    selectedWaveShell = candidate;
-                    break;
-                }
-
-            if (selectedWaveShell.existsAsFile())
+            // Las variantes ARA de WaveShell son copias de los mismos plugins.
+            if (isAraVariant (file))
             {
-                for (const auto& candidate : waveShellFiles)
-                    if (! candidate.getFileName().containsIgnoreCase ("-ARA")
-                        && candidate != selectedWaveShell)
-                        wavesReport.add ("Omitido en esta prueba (version anterior): "
-                                         + candidate.getFileName());
-
-                const auto& waveShell = selectedWaveShell;
-                if (! threadShouldExit())
-                {
-                ++waveShellsChecked;
-                const auto waveShellPath = waveShell.getFullPathName();
-                const auto size = waveShell.getSize();
-
-                setStatus (hl::T ("Leyendo efectos Waves: ") + waveShell.getFileName());
-                knownPlugins.removeFromBlacklist (waveShellPath);
-
-                juce::OwnedArray<juce::PluginDescription> waveTypes;
-                const bool scanOk = knownPlugins.scanAndAddFile (waveShellPath, false,
-                                                                  waveTypes, *format);
-
-                // scanAndAddFile devuelve todos los tipos del contenedor.
-                // Añadirlos explícitamente también evita perder entradas si
-                // una versión de KnownPluginList no las conserva al escanear.
-                for (auto* type : waveTypes)
-                {
-                    if (type != nullptr)
-                    {
-                        knownPlugins.addType (*type);
-                        ++totalWavesEffects;
-                        wavesReport.add ("  - " + type->name + " [" + type->manufacturerName
-                                         + "] UID=" + juce::String (type->uniqueId));
-                    }
-                }
-
-                wavesReport.insert (0, waveShell.getFileName() + " | "
-                                    + juce::String (size) + " bytes | "
-                                    + juce::String (waveTypes.size()) + " efectos | "
-                                    + (scanOk ? "scan OK" : "scan sin tipos"));
-                saveList();
-                }
+                wavesReport.add (hl::T ("Omitido (variante ARA, copia de los mismos plugins): ") + juce::File (file).getFileName());
+                continue;
             }
+
+            if (shell)
+                ++wavesShellsFound;
+
+            const bool upToDate = knownPlugins.isListingUpToDate (file, *format);
+
+            if (upToDate || failedFiles.contains (file))
+            {
+                if (shell)
+                {
+                    int n = 0;
+
+                    for (const auto& d : knownPlugins.getTypes())
+                        if (d.fileOrIdentifier == file)
+                            ++n;
+
+                    wavesReport.add (juce::File (file).getFileName() + " | "
+                                     + (upToDate ? juce::String (n) + hl::T (" efectos | ya escaneado antes")
+                                                 : hl::T ("0 efectos | falló en un intento anterior (pulsa 'buscar plugins' para reintentar)")));
+                }
+
+                continue;
+            }
+
+            setStatus (hl::T ("Escaneando (") + juce::String (done) + "/" + juce::String (files.size()) + "): "
+                       + juce::File (file).getFileNameWithoutExtension());
+
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            juce::OwnedArray<juce::PluginDescription> found;
+            juce::String reason;
+            const bool ok = scanOneFile (*format, file, found, reason);
+            const int seconds = (int) ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0);
+
+            if (threadShouldExit())
+                break;
+
+            if (ok)
+            {
+                for (auto* d : found)
+                    knownPlugins.addType (*d);
+            }
+            else
+            {
+                addFailure (file, reason);
+            }
+
+            if (shell)
+            {
+                wavesReport.add (juce::File (file).getFileName() + " | " + juce::String (juce::File (file).getSize()) + " bytes | "
+                                 + juce::String (found.size()) + " efectos | "
+                                 + (ok ? hl::T ("escaneo correcto") : hl::T ("FALLO: ") + reason)
+                                 + " | " + juce::String (seconds) + " s");
+
+                if (ok)
+                    for (auto* d : found)
+                        wavesReport.add ("  - " + d->name + " [" + d->manufacturerName + "] UID=" + juce::String (d->uniqueId));
+
+                writeWavesReport (currentWavesSummary());
+            }
+
+            saveList();
         }
 
-        // Cuenta los efectos Waves ya guardados, incluidos los de una exploración anterior.
-        int savedWavesEffects = 0;
-        for (const auto& desc : knownPlugins.getTypes())
-            if (desc.pluginFormatName == "VST3"
-                && (desc.manufacturerName.containsIgnoreCase ("Waves")
-                    || juce::File (desc.fileOrIdentifier).getFileName().containsIgnoreCase ("WaveShell")))
-                ++savedWavesEffects;
-
-        const auto summary = "Waves: " + juce::String (savedWavesEffects)
-                           + " efectos | " + juce::String (waveShellsChecked)
-                           + " WaveShell encontrados";
-
+        // Un mismo plugin de Waves puede estar en dos WaveShell de versiones distintas:
+        // se conserva solo el del WaveShell mas reciente. (Los WaveShell NO son duplicados
+        // entre si: cada uno contiene plugins distintos.)
         {
-            const juce::ScopedLock sl (statusLock);
-            wavesSummary = summary;
+            std::vector<juce::PluginDescription> wavesTypes;
+
+            for (const auto& d : knownPlugins.getTypes())
+                if (isWavesType (d))
+                    wavesTypes.push_back (d);
+
+            for (const auto& a : wavesTypes)
+                for (const auto& b : wavesTypes)
+                    if (a.name == b.name && a.fileOrIdentifier != b.fileOrIdentifier
+                        && juce::File (a.fileOrIdentifier).getFileName().compareNatural (juce::File (b.fileOrIdentifier).getFileName()) < 0)
+                        knownPlugins.removeType (a);
         }
-
-        wavesReport.insert (0, summary);
-        if (waveShellsChecked == 0)
-            wavesReport.add ("No se encontraron WaveShell VST3 x64 en: " + vst3Directory.getFullPathName());
-        if (waveShellsChecked > 0 && totalWavesEffects == 0)
-            wavesReport.add ("AVISO: WaveShell encontrado, pero no enumera efectos. "
-                             "Comprueba Waves Central, licencias activadas y la instalacion de los productos.");
-
-        const bool reportSaved = wavesReportFile.replaceWithText (wavesReport.joinIntoString ("\\r\\n"));
-        if (! reportSaved)
-            setStatus ("No se pudo escribir el informe Waves en: "
-                       + wavesReportFile.getFullPathName());
-       #endif
 
         // Quitar de la biblioteca los plugins que ya no estan instalados.
         for (const auto& desc : knownPlugins.getTypes())
@@ -224,6 +397,26 @@ void PluginLibrary::run()
                 knownPlugins.removeType (desc);
     }
 
+    const auto summary = currentWavesSummary();
+
+    {
+        const juce::ScopedLock sl (statusLock);
+        wavesSummary = summary;
+    }
+
+    if (wavesShellsFound == 0)
+        wavesReport.add (hl::T ("No se encontró ningún WaveShell VST3 en las carpetas de plugins."));
+
+    if (! failures.isEmpty())
+    {
+        wavesReport.add ({});
+        wavesReport.add (hl::T ("Plugins que no se pudieron cargar al escanear (todos los fabricantes):"));
+
+        for (const auto& fl : failures)
+            wavesReport.add ("  " + fl.upToFirstOccurrenceOf ("|", false, false) + "  ->  " + fl.fromFirstOccurrenceOf ("|", false, false));
+    }
+
+    writeWavesReport (summary);
     saveList();
     setStatus ({});
     scanning.store (false);
