@@ -414,7 +414,7 @@ bool PluginLibraryPanel::keyPressed (const juce::KeyPress& key, juce::Component*
 
     if (key == juce::KeyPress::downKey)
     {
-        listBox.selectRow (juce::jmin (row + 1, (int) shown.size() - 1));
+        listBox.selectRow (juce::jmin (row + 1, (int) displayRows.size() - 1));
         return true;
     }
 
