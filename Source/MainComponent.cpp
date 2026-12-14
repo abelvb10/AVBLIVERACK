@@ -71,19 +71,18 @@ MainComponent::MainComponent()
     statusLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
     addAndMakeVisible (statusLabel);
 
-    styleTab (mixTab,   "MEZCLA");
+    styleTab (overviewTab, "OVERVIEW");
+    styleTab (rackTab, "RACK");
+    styleTab (showTab, "SHOW");
     styleTab (patchTab, "PATCH");
     styleTab (setupTab, "SETUP");
-    mixTab.onClick   = [this] { setPage (Page::mix); };
-    patchTab.onClick = [this] { setPage (Page::patch); };
-    setupTab.onClick = [this] { setPage (Page::setup); };
+    overviewTab.onClick = [this] { setPage (Page::overview); };
+    rackTab.onClick     = [this] { setPage (Page::rack); };
+    showTab.onClick     = [this] { setPage (Page::show); };
+    patchTab.onClick   = [this] { setPage (Page::patch); };
+    setupTab.onClick   = [this] { setPage (Page::setup); };
 
-    saveButton.setButtonText ("GUARDAR");
-    saveButton.setColour (juce::TextButton::buttonColourId, hl::colours::header);
-    saveButton.setColour (juce::TextButton::textColourOffId, hl::colours::text);
-    saveButton.onClick = [this] { quickSave(); };
-
-    for (auto* b : { &mixTab, &patchTab, &setupTab, &saveButton })
+    for (auto* b : { &overviewTab, &rackTab, &showTab, &patchTab, &setupTab })
         addAndMakeVisible (*b);
 
     // --- Capas ---
@@ -96,8 +95,42 @@ MainComponent::MainComponent()
     // --- Paginas ---
     addAndMakeVisible (mixView);
     addAndMakeVisible (libraryPanel);
+    addChildComponent (rackView);
+    addChildComponent (showView);
     addChildComponent (routingPanel);
     addChildComponent (setupPanel);
+
+    rackTitle.setText ("RACK · CADENA DEL CANAL", juce::dontSendNotification);
+    rackTitle.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+    rackTitle.setColour (juce::Label::textColourId, juce::Colours::white);
+    rackView.addAndMakeVisible (rackTitle);
+    rackChainTitle.setText ("PLUGINS INSERTADOS", juce::dontSendNotification);
+    rackChainTitle.setColour (juce::Label::textColourId, hl::colours::textDim);
+    rackView.addAndMakeVisible (rackChainTitle);
+
+    showTitle.setText ("SHOW · GESTIÓN DE SESIONES", juce::dontSendNotification);
+    showTitle.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    showTitle.setColour (juce::Label::textColourId, juce::Colours::white);
+    showView.addAndMakeVisible (showTitle);
+    for (auto* b : { &showNewButton, &showOpenButton, &showSaveButton, &showSaveAsButton })
+    {
+        b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        showView.addAndMakeVisible (*b);
+    }
+    showNewButton.setButtonText ("NUEVA SESIÓN");
+    showOpenButton.setButtonText ("ABRIR SESIÓN");
+    showSaveButton.setButtonText ("GUARDAR");
+    showSaveAsButton.setButtonText ("GUARDAR COMO");
+    showNewButton.onClick = [this] { newSession(); };
+    showOpenButton.onClick = [this] { openSessionDialog(); };
+    showSaveButton.onClick = [this] { quickSave(); };
+    showSaveAsButton.onClick = [this] { saveSessionAs(); };
+    sessionHistoryLabel.setColour (juce::Label::textColourId, hl::colours::text);
+    sessionHistoryLabel.setJustificationType (juce::Justification::topLeft);
+    sessionHistoryLabel.setMinimumHorizontalScale (0.8f);
+    showView.addAndMakeVisible (sessionHistoryLabel);
+    refreshSessionHistory();
 
     setupPanel.onNumStrips      = [this] (int n) { requestNumStrips (n); };
     setupPanel.onRescan         = [this] { library.startScan(); };
@@ -106,7 +139,7 @@ MainComponent::MainComponent()
     setupPanel.onSaveSession    = [this] { quickSave(); };
     setupPanel.onSaveSessionAs  = [this] { saveSessionAs(); };
 
-    mixTab.setToggleState (true, juce::dontSendNotification);
+    overviewTab.setToggleState (true, juce::dontSendNotification);
 
     setSize (1360, 800);
 
@@ -165,20 +198,17 @@ void MainComponent::resized()
     headerInfo.setBounds (nameArea);
 
     // Pestañas
-    auto tabs = header.removeFromLeft (3 * 112).reduced (0, 9);
-    mixTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
+    auto tabs = header.removeFromLeft (5 * 112).reduced (0, 9);
+    overviewTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
+    rackTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
+    showTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
     patchTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
     setupTab.setBounds (tabs.removeFromLeft (112).reduced (2, 0));
-
-    // Guardar y estado (a la derecha)
-    header.removeFromRight (6);
-    saveButton.setBounds (header.removeFromRight (84).reduced (0, 15).withTrimmedTop (3));
     statusLabel.setBounds (header.reduced (8, 12));
 
-    const bool isMix = (page == Page::mix);
-
-    auto left = isMix ? r.removeFromLeft (76) : juce::Rectangle<int>();
-    auto right = isMix ? r.removeFromRight (250) : juce::Rectangle<int>();
+    const bool isOverview = (page == Page::overview);
+    auto left = isOverview ? r.removeFromLeft (76) : juce::Rectangle<int>();
+    auto right = isOverview ? r.removeFromRight (250) : juce::Rectangle<int>();
 
     layersTitle.setBounds (left.removeFromTop (28));
     left.removeFromTop (2);
@@ -190,8 +220,29 @@ void MainComponent::resized()
 
     libraryPanel.setBounds (right);
     mixView.setBounds (r);
+    rackView.setBounds (r);
+    showView.setBounds (r);
     routingPanel.setBounds (r);
     setupPanel.setBounds (r);
+
+    rackTitle.setBounds (r.getX() + 16, r.getY() + 10, r.getWidth() - 32, 30);
+    rackChainTitle.setBounds (r.getX() + 16, r.getY() + 52, 220, 22);
+    int rackY = r.getY() + 80;
+    for (auto& b : rackPluginButtons)
+    {
+        b->setBounds (r.getX() + 16, rackY, 220, 34);
+        rackY += 38;
+    }
+    if (rackEditor != nullptr)
+        rackEditor->setBounds (r.getX() + 252, r.getY() + 52,
+                               juce::jmax (100, r.getWidth() - 268), juce::jmax (100, r.getHeight() - 68));
+
+    showTitle.setBounds (r.getX() + 24, r.getY() + 22, r.getWidth() - 48, 36);
+    showNewButton.setBounds (r.getX() + 24, r.getY() + 82, 150, 36);
+    showOpenButton.setBounds (r.getX() + 184, r.getY() + 82, 150, 36);
+    showSaveButton.setBounds (r.getX() + 344, r.getY() + 82, 130, 36);
+    showSaveAsButton.setBounds (r.getX() + 484, r.getY() + 82, 150, 36);
+    sessionHistoryLabel.setBounds (r.getX() + 24, r.getY() + 142, juce::jmin (700, r.getWidth() - 48), r.getHeight() - 160);
 
     layoutStrips();
 }
@@ -200,16 +251,25 @@ void MainComponent::setPage (Page newPage)
 {
     page = newPage;
 
-    mixView.setVisible (page == Page::mix);
-    libraryPanel.setVisible (page == Page::mix);
-    layersTitle.setVisible (page == Page::mix);
-
+    mixView.setVisible (page == Page::overview);
+    libraryPanel.setVisible (page == Page::overview);
+    layersTitle.setVisible (page == Page::overview);
     for (auto& b : layerButtons)
-        b->setVisible (page == Page::mix);
+        b->setVisible (page == Page::overview);
 
+    rackView.setVisible (page == Page::rack);
+    showView.setVisible (page == Page::show);
     routingPanel.setVisible (page == Page::patch);
     setupPanel.setVisible (page == Page::setup);
 
+    if (page == Page::rack)
+        rebuildRackView();
+
+    overviewTab.setToggleState (page == Page::overview, juce::dontSendNotification);
+    rackTab.setToggleState (page == Page::rack, juce::dontSendNotification);
+    showTab.setToggleState (page == Page::show, juce::dontSendNotification);
+    patchTab.setToggleState (page == Page::patch, juce::dontSendNotification);
+    setupTab.setToggleState (page == Page::setup, juce::dontSendNotification);
     resized();
 }
 
@@ -302,6 +362,7 @@ void MainComponent::selectStrip (int stripIndex)
         c->setSelected (c->getIndex() == selectedStrip);
 
     updateHeader();
+    if (page == Page::rack) rebuildRackView();
 }
 
 void MainComponent::updateHeader()
@@ -496,43 +557,9 @@ void MainComponent::loadPluginInto (int stripIndex, const juce::PluginDescriptio
 
 void MainComponent::requestOpenEditor (int stripIndex, int slotIndex)
 {
-    auto& st = engine.getStrip (stripIndex);
-
-    if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
-        return;
-
-    auto* plugin = st.slots.getUnchecked (slotIndex)->plugin.get();
-
-    for (auto& w : windows)
-    {
-        if (w->plugin == plugin)
-        {
-            w->toFront (true);
-            return;
-        }
-    }
-
-    if (! plugin->hasEditor())
-    {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                                hl::T ("Sin interfaz"),
-                                                hl::T ("Este plugin no tiene interfaz gráfica."));
-        return;
-    }
-
-    auto* editor = plugin->createEditorAndMakeActive();
-
-    if (editor == nullptr)
-        return;
-
-    juce::Component::SafePointer<MainComponent> safe (this);
-
-    windows.push_back (std::make_unique<PluginWindow> (st.name + "  -  " + plugin->getName(), *plugin, editor,
-                                                       [safe, plugin]
-                                                       {
-                                                           if (safe != nullptr)
-                                                               safe->closeWindowLater (plugin);
-                                                       }));
+    selectStrip (stripIndex);
+    setPage (Page::rack);
+    showRackPlugin (slotIndex);
 }
 
 void MainComponent::requestRemovePlugin (int stripIndex, int slotIndex)
@@ -542,6 +569,12 @@ void MainComponent::requestRemovePlugin (int stripIndex, int slotIndex)
     if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
         return;
 
+    if (rackEditorPlugin == st.slots.getUnchecked (slotIndex)->plugin.get())
+    {
+        rackView.removeChildComponent (rackEditor.get());
+        rackEditor.reset();
+        rackEditorPlugin = nullptr;
+    }
     closeWindowNow (st.slots.getUnchecked (slotIndex)->plugin.get());
     auto removed = engine.removePlugin (stripIndex, slotIndex);   // se destruye al salir
     juce::ignoreUnused (removed);
@@ -652,6 +685,7 @@ void MainComponent::saveSessionAs()
                                   file = file.withFileExtension (".avbrack");
 
                               safe->currentSessionFile = file;
+                              safe->addSessionToHistory (file);
                               safe->saveSessionTo (file);
                               safe->autosave();
                               safe->updateSetupInfo();
@@ -677,6 +711,7 @@ void MainComponent::openSessionDialog()
 
                               safe->loadSessionFrom (file);
                               safe->currentSessionFile = file;
+                              safe->addSessionToHistory (file);
                               safe->updateSetupInfo();
                           });
 }
@@ -702,6 +737,8 @@ void MainComponent::applySessionXml (const juce::XmlElement& root)
 {
     pending.clear();
     failedPlugins.clear();
+    rackEditor.reset();
+    rackEditorPlugin = nullptr;
     windows.clear();      // primero se cierran los editores...
 
     auto* strips = root.getChildByName ("CANALES");
@@ -832,4 +869,89 @@ void MainComponent::loadNextPending()
 
             juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->loadNextPending(); });
         });
+}
+
+
+void MainComponent::rebuildRackView()
+{
+    rackEditor.reset();
+    rackEditorPlugin = nullptr;
+    for (auto& b : rackPluginButtons)
+        rackView.removeChildComponent (b.get());
+    rackPluginButtons.clear();
+
+    auto& st = engine.getStrip (selectedStrip);
+    rackTitle.setText ("RACK · CANAL " + juce::String (selectedStrip + 1) + " · " + st.name,
+                       juce::dontSendNotification);
+
+    for (int i = 0; i < st.slots.size(); ++i)
+    {
+        auto button = std::make_unique<juce::TextButton> (juce::String (i + 1) + ". " + st.slots.getUnchecked (i)->name);
+        button->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        button->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        button->onClick = [this, i] { showRackPlugin (i); };
+        rackView.addAndMakeVisible (*button);
+        rackPluginButtons.push_back (std::move (button));
+    }
+
+    if (st.slots.isEmpty())
+        rackChainTitle.setText ("ESTE CANAL NO TIENE PLUGINS INSERTADOS", juce::dontSendNotification);
+    else
+        rackChainTitle.setText ("CADENA DE PROCESAMIENTO · SELECCIONA UN PLUGIN", juce::dontSendNotification);
+
+    resized();
+}
+
+void MainComponent::showRackPlugin (int slotIndex)
+{
+    auto& st = engine.getStrip (selectedStrip);
+    if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
+        return;
+
+    auto* plugin = st.slots.getUnchecked (slotIndex)->plugin.get();
+    rackEditor.reset();
+    rackEditorPlugin = plugin;
+
+    if (! plugin->hasEditor())
+    {
+        rackChainTitle.setText (plugin->getName() + " · Este plugin no ofrece interfaz gráfica.",
+                                juce::dontSendNotification);
+        return;
+    }
+
+    rackEditor.reset (plugin->createEditorIfNeeded());
+    if (rackEditor == nullptr)
+    {
+        rackChainTitle.setText ("No se pudo crear la interfaz de " + plugin->getName(),
+                                juce::dontSendNotification);
+        return;
+    }
+
+    rackView.addAndMakeVisible (*rackEditor);
+    rackChainTitle.setText ("PLUGIN ACTIVO: " + plugin->getName(), juce::dontSendNotification);
+    resized();
+}
+
+void MainComponent::addSessionToHistory (const juce::File& file)
+{
+    if (file == juce::File())
+        return;
+
+    sessionHistory.removeString (file.getFullPathName());
+    sessionHistory.insert (0, file.getFullPathName());
+    while (sessionHistory.size() > 10)
+        sessionHistory.remove (sessionHistory.size() - 1);
+    refreshSessionHistory();
+}
+
+void MainComponent::refreshSessionHistory()
+{
+    juce::String text = "HISTORIAL RECIENTE\n";
+    if (sessionHistory.isEmpty())
+        text += "Todavía no hay sesiones guardadas o abiertas.";
+    else
+        for (int i = 0; i < sessionHistory.size(); ++i)
+            text += juce::String (i + 1) + ". " + juce::File (sessionHistory[i]).getFileName() + "\n"
+                    + "   " + sessionHistory[i] + "\n";
+    sessionHistoryLabel.setText (text, juce::dontSendNotification);
 }
