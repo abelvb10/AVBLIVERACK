@@ -195,30 +195,49 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
         addAndMakeVisible (s);
     }
 
-    fader.setSliderStyle (juce::Slider::LinearVertical);
+    fader.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     fader.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
     fader.setRange (minDb, maxDb, 0.1);
     fader.setValue (0.0, juce::dontSendNotification);
     fader.setDoubleClickReturnValue (true, 0.0);
-    fader.setColour (juce::Slider::trackColourId, hl::colours::accentDim);
+    fader.setColour (juce::Slider::rotarySliderFillColourId, hl::colours::accentDim);
+    fader.setColour (juce::Slider::rotarySliderOutlineColourId, hl::colours::outline);
     fader.setColour (juce::Slider::thumbColourId, juce::Colours::white);
     fader.setColour (juce::Slider::backgroundColourId, juce::Colours::black.withAlpha (0.5f));
     fader.onValueChange = [this]
     {
         const float db = (float) fader.getValue();
-        engine.getStrip (index).gain.store (dbToGain (db));
+        engine.getStrip (index).outputGain.store (dbToGain (db));
         dbLabel.setText (db <= minDb + 0.05f ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e"))
                                               : juce::String (db, 1),
                          juce::dontSendNotification);
     };
     addAndMakeVisible (fader);
-
+    gainInKnob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    gainInKnob.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    gainInKnob.setRange (minDb, maxDb, 0.1);
+    gainInKnob.setValue (0.0, juce::dontSendNotification);
+    gainInKnob.setDoubleClickReturnValue (true, 0.0);
+    gainInKnob.setColour (juce::Slider::rotarySliderFillColourId, hl::colours::accent);
+    gainInKnob.setColour (juce::Slider::rotarySliderOutlineColourId, hl::colours::outline);
+    gainInKnob.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    gainInKnob.onValueChange = [this]
+    {
+        engine.getStrip (index).inputGain.store (dbToGain ((float) gainInKnob.getValue()));
+    };
+    addAndMakeVisible (gainInKnob);
+    gainInLabel.setText ("GAIN IN", juce::dontSendNotification);
+    gainInLabel.setJustificationType (juce::Justification::centred);
+    gainInLabel.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+    gainInLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
+    addAndMakeVisible (gainInLabel);
     dbLabel.setJustificationType (juce::Justification::centred);
     dbLabel.setFont (juce::FontOptions (11.0f));
     dbLabel.setColour (juce::Label::textColourId, hl::colours::text);
     dbLabel.setText ("0.0", juce::dontSendNotification);
     addAndMakeVisible (dbLabel);
 
+    addAndMakeVisible (inputMeter);
     addAndMakeVisible (meter);
     refreshState();
 }
@@ -259,6 +278,17 @@ void ChannelStripComponent::resized()
     auto r = getLocalBounds().reduced (3, 3);
 
     r.removeFromTop (10);                                  // numero de canal
+    inputMeter.setBounds (r.removeFromTop (9).reduced (2, 1));
+    meter.setBounds (r.removeFromTop (9).reduced (2, 1));
+    r.removeFromTop (2);
+    auto gainRow = r.removeFromTop (42);
+    const int gainHalf = gainRow.getWidth() / 2;
+    gainInKnob.setBounds (gainRow.removeFromLeft (gainHalf).reduced (1, 0));
+    fader.setBounds (gainRow.reduced (1, 0));
+    auto gainLabelRow = r.removeFromTop (12);
+    gainInLabel.setBounds (gainLabelRow.removeFromLeft (gainHalf));
+    dbLabel.setBounds (gainLabelRow);
+    r.removeFromTop (3);
     nameLabel.setBounds (r.removeFromTop (20));
     r.removeFromTop (3);
     inButton.setBounds (r.removeFromTop (17));
@@ -277,12 +307,6 @@ void ChannelStripComponent::resized()
     r.removeFromTop (4);
 
     muteButton.setBounds (r.removeFromBottom (20));
-    r.removeFromBottom (3);
-    dbLabel.setBounds (r.removeFromBottom (14));
-
-    auto meterArea = r.removeFromRight (juce::jmin (22, r.getWidth() / 3));
-    meter.setBounds (meterArea.reduced (2, 2));
-    fader.setBounds (r);
 }
 
 void ChannelStripComponent::setSelected (bool shouldBeSelected)
@@ -328,13 +352,12 @@ void ChannelStripComponent::updateMeters()
 {
     auto& st = engine.getStrip (index);
     const int nc = st.numChannels.load();
-
-    const float p0 = engine.takeOutPeak (index, 0);
-    const float p1 = nc == 2 ? engine.takeOutPeak (index, 1) : 0.0f;
-    engine.takeInPeak (index, 0);
-    engine.takeInPeak (index, 1);
-
-    meter.setLevels (p0, p1, nc);
+    const float in0 = engine.takeInPeak (index, 0);
+    const float in1 = nc == 2 ? engine.takeInPeak (index, 1) : 0.0f;
+    const float out0 = engine.takeOutPeak (index, 0);
+    const float out1 = nc == 2 ? engine.takeOutPeak (index, 1) : 0.0f;
+    inputMeter.setLevels (in0, in1, nc);
+    meter.setLevels (out0, out1, nc);
 }
 
 juce::String ChannelStripComponent::describeInput() const
@@ -400,7 +423,8 @@ void ChannelStripComponent::refreshState()
 
     if (! fader.isMouseButtonDown())
     {
-        const float db = gainToDb (st.gain.load());
+        const float db = gainToDb (st.outputGain.load());
+        gainInKnob.setValue (gainToDb (st.inputGain.load()), juce::dontSendNotification);
 
         if (std::abs ((float) fader.getValue() - db) > 0.05f)
         {
