@@ -124,7 +124,7 @@ MainComponent::MainComponent()
     rackChainTitle.setColour (juce::Label::textColourId, hl::colours::textDim);
     rackView.addAndMakeVisible (rackChainTitle);
 
-    showTitle.setText ("SHOW · GESTIÓN DE SESIONES", juce::dontSendNotification);
+    showTitle.setText (hl::T ("SHOW · GESTIÓN DE SESIONES"), juce::dontSendNotification);
     showTitle.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     showTitle.setColour (juce::Label::textColourId, juce::Colours::white);
     showView.addAndMakeVisible (showTitle);
@@ -134,8 +134,8 @@ MainComponent::MainComponent()
         b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
         showView.addAndMakeVisible (*b);
     }
-    showNewButton.setButtonText ("NUEVA SESIÓN");
-    showOpenButton.setButtonText ("ABRIR SESIÓN");
+    showNewButton.setButtonText (hl::T ("NUEVA SESIÓN"));
+    showOpenButton.setButtonText (hl::T ("ABRIR SESIÓN"));
     showSaveButton.setButtonText ("GUARDAR");
     showSaveAsButton.setButtonText ("GUARDAR COMO");
     showNewButton.onClick = [this] { newSession(); };
@@ -987,7 +987,7 @@ void MainComponent::showRackPlugin (int slotIndex)
 
     if (! plugin->hasEditor())
     {
-        rackChainTitle.setText (plugin->getName() + " · Este plugin no ofrece interfaz gráfica.",
+        rackChainTitle.setText (plugin->getName() + hl::T (" · Este plugin no ofrece interfaz gráfica."),
                                 juce::dontSendNotification);
         return;
     }
@@ -1021,7 +1021,7 @@ void MainComponent::refreshSessionHistory()
 {
     juce::String text = "HISTORIAL RECIENTE\n";
     if (sessionHistory.isEmpty())
-        text += "Todavía no hay sesiones guardadas o abiertas.";
+        text += hl::T ("Todavía no hay sesiones guardadas o abiertas.");
     else
         for (int i = 0; i < sessionHistory.size(); ++i)
             text += juce::String (i + 1) + ". " + juce::File (sessionHistory[i]).getFileName() + "\n"
