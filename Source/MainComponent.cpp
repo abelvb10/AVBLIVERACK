@@ -335,12 +335,18 @@ void MainComponent::showLayer (int layer)
 void MainComponent::rebuildStripComponents()
 {
     stripComps.clear();
-
-    const int first = currentLayer * hl::stripsPerLayer;
-    const int last = juce::jmin (engine.getNumStrips(), first + hl::stripsPerLayer);
-
-    for (int i = first; i < last; ++i)
+    std::vector<int> channels;
+    if (currentCustomLayer >= 0 && currentCustomLayer < (int) customLayers.size())
+        channels = customLayers[(size_t) currentCustomLayer].channels;
+    else
     {
+        const int first = currentLayer * hl::stripsPerLayer;
+        const int last = juce::jmin (engine.getNumStrips(), first + hl::stripsPerLayer);
+        for (int i = first; i < last; ++i) channels.push_back (i);
+    }
+    for (int i : channels)
+    {
+        if (! juce::isPositiveAndBelow (i, engine.getNumStrips())) continue;
         auto c = std::make_unique<ChannelStripComponent> (engine, *this, i);
         c->setSelected (i == selectedStrip);
         mixView.addAndMakeVisible (*c);
@@ -964,4 +970,90 @@ void MainComponent::refreshSessionHistory()
             text += juce::String (i + 1) + ". " + juce::File (sessionHistory[i]).getFileName() + "\n"
                     + "   " + sessionHistory[i] + "\n";
     sessionHistoryLabel.setText (text, juce::dontSendNotification);
+}
+
+
+void MainComponent::showCustomLayer (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) customLayers.size())) return;
+    currentCustomLayer = index;
+    for (auto& b : layerButtons) b->setToggleState (false, juce::dontSendNotification);
+    for (int i = 0; i < (int) customLayerButtons.size(); ++i)
+        customLayerButtons[(size_t) i]->setToggleState (i == index, juce::dontSendNotification);
+    if (! customLayers[(size_t) index].channels.empty())
+        selectedStrip = customLayers[(size_t) index].channels.front();
+    rebuildStripComponents(); updateHeader();
+}
+
+void MainComponent::createCustomLayerDialog()
+{
+    auto* w = new juce::AlertWindow ("Crear Custom Layer",
+        "Indica el nombre y los canales separados por comas. Ejemplo: 1, 5, 12, 20",
+        juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", "Mi capa", "Nombre");
+    w->addTextEditor ("channels", "", "Canales");
+    w->addButton ("CREAR", 1); w->addButton ("CANCELAR", 0);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MainComponent> (this), w] (int result)
+    {
+        if (safe == nullptr) { delete w; return; }
+        if (result == 1)
+        {
+            CustomLayer layer;
+            layer.name = w->getTextEditorContents ("name").trim();
+            if (layer.name.isEmpty()) layer.name = "Custom " + juce::String (safe->customLayers.size() + 1);
+            juce::StringArray values;
+            values.addTokens (w->getTextEditorContents ("channels"), ",; ", "");
+            for (auto value : values)
+            {
+                int ch = value.getIntValue() - 1;
+                if (juce::isPositiveAndBelow (ch, safe->engine.getNumStrips())
+                    && std::find (layer.channels.begin(), layer.channels.end(), ch) == layer.channels.end())
+                    layer.channels.push_back (ch);
+            }
+            if (! layer.channels.empty())
+            {
+                safe->customLayers.push_back (std::move (layer));
+                safe->rebuildLayerButtons();
+                safe->showCustomLayer ((int) safe->customLayers.size() - 1);
+                safe->autosave();
+            }
+            else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                          "Custom Layer", "No hay canales válidos.");
+        }
+        delete w;
+    }));
+}
+
+void MainComponent::saveCustomLayersToXml (juce::XmlElement& root) const
+{
+    auto* parent = root.createNewChildElement ("CUSTOM_LAYERS");
+    for (const auto& layer : customLayers)
+    {
+        auto* e = parent->createNewChildElement ("LAYER");
+        e->setAttribute ("name", layer.name);
+        juce::String ids;
+        for (int ch : layer.channels) { if (ids.isNotEmpty()) ids << ","; ids << (ch + 1); }
+        e->setAttribute ("channels", ids);
+    }
+}
+
+void MainComponent::restoreCustomLayersFromXml (const juce::XmlElement& root)
+{
+    customLayers.clear();
+    if (auto* parent = root.getChildByName ("CUSTOM_LAYERS"))
+        for (auto* e : parent->getChildWithTagNameIterator ("LAYER"))
+        {
+            CustomLayer layer;
+            layer.name = e->getStringAttribute ("name", "Custom");
+            juce::StringArray ids;
+            ids.addTokens (e->getStringAttribute ("channels"), ",", "");
+            for (auto id : ids)
+            {
+                int ch = id.getIntValue() - 1;
+                if (juce::isPositiveAndBelow (ch, hl::maxStrips)
+                    && std::find (layer.channels.begin(), layer.channels.end(), ch) == layer.channels.end())
+                    layer.channels.push_back (ch);
+            }
+            if (! layer.channels.empty()) customLayers.push_back (std::move (layer));
+        }
 }
