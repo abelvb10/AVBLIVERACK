@@ -43,6 +43,8 @@ private:
     void showLayer (int layer);
     void showCustomLayer (int index);
     void createCustomLayerDialog();
+    void moveCustomLayer (int index, int offset);
+    void deleteCustomLayer (int index);
     void saveCustomLayersToXml (juce::XmlElement& root) const;
     void restoreCustomLayersFromXml (const juce::XmlElement& root);
     void rebuildStripComponents();
@@ -103,6 +105,7 @@ private:
     struct CustomLayer { juce::String name; std::vector<int> channels; };
     std::vector<CustomLayer> customLayers;
     std::vector<std::unique_ptr<juce::TextButton>> customLayerButtons;
+    std::vector<std::unique_ptr<juce::TextButton>> customLayerUpButtons, customLayerDownButtons, customLayerDeleteButtons;
     juce::TextButton addCustomLayerButton { "+ CUSTOM" };
     int currentCustomLayer = -1;
 
