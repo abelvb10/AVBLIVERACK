@@ -33,7 +33,8 @@ struct Strip
     std::atomic<int> numChannels { 1 };          // 1 = mono, 2 = estereo
     std::atomic<int> inputSource[2];             // canal de la interfaz (-1 = ninguno)
     std::atomic<uint64_t> outputMask[2][2];      // [canal][palabra de 64 bits]: salidas activas
-    std::atomic<float> gain { 1.0f };
+    std::atomic<float> inputGain { 1.0f };
+    std::atomic<float> outputGain { 1.0f };
     std::atomic<bool> muted { false };
     std::atomic<float> inPeak[2];
     std::atomic<float> outPeak[2];
