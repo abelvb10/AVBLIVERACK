@@ -52,6 +52,15 @@ void PluginLibrary::saveList()
 void PluginLibrary::run()
 {
     scanning.store (true);
+
+    // Crear el informe antes de iniciar el escaneo general. Así siempre queda
+    // constancia del inicio, incluso si un plugin bloquea o interrumpe el escaneo.
+    wavesReportFile.getParentDirectory().createDirectory();
+    wavesReportFile.replaceWithText (
+        "AVBLiveRack - diagnostico de escaneo Waves\\r\\n"
+        "Ruta: " + wavesReportFile.getFullPathName()
+        + "\\r\\nEstado: escaneo iniciado; el resultado final se añadira al terminar.\\r\\n");
+
     setStatus (hl::T ("Buscando y verificando todos los plugins VST3..."));
 
     for (int i = 0; i < formatManager.getNumFormats() && ! threadShouldExit(); ++i)
@@ -181,7 +190,10 @@ void PluginLibrary::run()
             wavesReport.add ("AVISO: WaveShell encontrado, pero no enumera efectos. "
                              "Comprueba Waves Central, licencias activadas y la instalacion de los productos.");
 
-        wavesReportFile.replaceWithText (wavesReport.joinIntoString ("\r\n"));
+        const bool reportSaved = wavesReportFile.replaceWithText (wavesReport.joinIntoString ("\\r\\n"));
+        if (! reportSaved)
+            setStatus ("No se pudo escribir el informe Waves en: "
+                       + wavesReportFile.getFullPathName());
        #endif
 
         // Quitar de la biblioteca los plugins que ya no estan instalados.
