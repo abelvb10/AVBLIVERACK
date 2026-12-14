@@ -432,6 +432,8 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     searchBox.addKeyListener (this);
     addAndMakeVisible (searchBox);
 
+    categoryModeButton.setButtonText (hl::T ("CATEGORÍA"));
+
     for (auto* b : { &manufacturerModeButton, &categoryModeButton })
     {
         b->setClickingTogglesState (false);
