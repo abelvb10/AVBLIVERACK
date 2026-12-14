@@ -94,6 +94,7 @@ private:
 
     // Cabecera
     juce::Label headerName, headerInfo, statusLabel;
+    juce::TextButton previousChannelButton { "◀" }, nextChannelButton { "▶" };
     juce::TextButton overviewTab, rackTab, showTab, patchTab, setupTab;
 
     // Capas (bancos de 16 canales)
