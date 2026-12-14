@@ -231,6 +231,11 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     gainInLabel.setFont (juce::FontOptions (8.5f, juce::Font::bold));
     gainInLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
     addAndMakeVisible (gainInLabel);
+    gainOutLabel.setText ("GAIN OUT", juce::dontSendNotification);
+    gainOutLabel.setJustificationType (juce::Justification::centred);
+    gainOutLabel.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+    gainOutLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
+    addAndMakeVisible (gainOutLabel);
     dbLabel.setJustificationType (juce::Justification::centred);
     dbLabel.setFont (juce::FontOptions (11.0f));
     dbLabel.setColour (juce::Label::textColourId, hl::colours::text);
@@ -275,38 +280,50 @@ void ChannelStripComponent::paintOverChildren (juce::Graphics& g)
 
 void ChannelStripComponent::resized()
 {
-    auto r = getLocalBounds().reduced (3, 3);
+    auto area = getLocalBounds().reduced (3, 3);
 
-    r.removeFromTop (10);                                  // numero de canal
-    inputMeter.setBounds (r.removeFromTop (9).reduced (2, 1));
-    meter.setBounds (r.removeFromTop (9).reduced (2, 1));
-    r.removeFromTop (2);
-    auto gainRow = r.removeFromTop (42);
-    const int gainHalf = gainRow.getWidth() / 2;
-    gainInKnob.setBounds (gainRow.removeFromLeft (gainHalf).reduced (1, 0));
-    fader.setBounds (gainRow.reduced (1, 0));
-    auto gainLabelRow = r.removeFromTop (12);
-    gainInLabel.setBounds (gainLabelRow.removeFromLeft (gainHalf));
-    dbLabel.setBounds (gainLabelRow);
-    r.removeFromTop (3);
-    nameLabel.setBounds (r.removeFromTop (20));
-    r.removeFromTop (3);
-    inButton.setBounds (r.removeFromTop (17));
-    r.removeFromTop (2);
-    modeButton.setBounds (r.removeFromTop (17));
-    r.removeFromTop (4);
+    // Cabecera: identificacion y ganancia de entrada antes del rack.
+    area.removeFromTop (10); // numero de canal
+    nameLabel.setBounds (area.removeFromTop (18));
+    area.removeFromTop (2);
+    inputMeter.setBounds (area.removeFromTop (9).reduced (2, 1));
+    gainInKnob.setBounds (area.removeFromTop (38).reduced (2, 0));
+    gainInLabel.setBounds (area.removeFromTop (10));
 
-    for (auto& s : slots)
+    area.removeFromTop (3);
+    inButton.setBounds (area.removeFromTop (17));
+    area.removeFromTop (2);
+    modeButton.setBounds (area.removeFromTop (17));
+    area.removeFromTop (4);
+
+    // Reservar la zona inferior para la salida. Los slots ocupan el espacio
+    // intermedio disponible y se reparten para formar el rack vertical.
+    const int outputSectionHeight = 17 + 3 + 18 + 3 + 10 + 38 + 10 + 9 + 5;
+    auto outputArea = area.removeFromBottom (juce::jmin (area.getHeight(), outputSectionHeight));
+    area.removeFromBottom (3);
+
+    const int slotCount = hl::maxSlotsPerStrip;
+    const int slotGap = 2;
+    const int slotHeight = slotCount > 0
+        ? juce::jmax (12, (area.getHeight() - (slotCount - 1) * slotGap) / slotCount)
+        : 12;
+
+    for (auto& slot : slots)
     {
-        s.setBounds (r.removeFromTop (19));
-        r.removeFromTop (2);
+        slot.setBounds (area.removeFromTop (slotHeight));
+        area.removeFromTop (slotGap);
     }
 
-    r.removeFromTop (2);
-    outButton.setBounds (r.removeFromTop (17));
-    r.removeFromTop (4);
-
-    muteButton.setBounds (r.removeFromBottom (20));
+    // Controles de ruteo y mute al pie del rack, antes del control de salida.
+    outputArea.removeFromTop (2);
+    outButton.setBounds (outputArea.removeFromTop (17));
+    outputArea.removeFromTop (3);
+    muteButton.setBounds (outputArea.removeFromTop (18));
+    outputArea.removeFromTop (3);
+    gainOutLabel.setBounds (outputArea.removeFromTop (10));
+    fader.setBounds (outputArea.removeFromTop (38).reduced (2, 0));
+    dbLabel.setBounds (outputArea.removeFromTop (10));
+    meter.setBounds (outputArea.removeFromTop (9).reduced (2, 1));
 }
 
 void ChannelStripComponent::setSelected (bool shouldBeSelected)
