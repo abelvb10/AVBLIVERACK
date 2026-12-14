@@ -308,6 +308,20 @@ void MainComponent::rebuildLayerButtons()
         addAndMakeVisible (*b);
         layerButtons.push_back (std::move (b));
     }
+    for (int i = 0; i < (int) customLayers.size(); ++i)
+    {
+        auto b = std::make_unique<juce::TextButton> (customLayers[(size_t) i].name);
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (4712);
+        b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        b->setColour (juce::TextButton::buttonOnColourId, hl::colours::accent);
+        b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        b->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        b->onClick = [this, i] { showCustomLayer (i); };
+        b->setVisible (page == Page::overview);
+        addAndMakeVisible (*b);
+        customLayerButtons.push_back (std::move (b));
+    }
 
     resized();
 }
