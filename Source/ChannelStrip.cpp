@@ -158,6 +158,17 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     outButton.onClick  = [this] { showOutputMenu(); };
     modeButton.onClick = [this] { toggleMode(); };
 
+    // Indicador PFL exclusivamente visual: no crea buses ni modifica el routing.
+    pflButton.setButtonText ("PFL");
+    pflButton.setClickingTogglesState (true);
+    pflButton.setColour (juce::TextButton::buttonColourId, hl::colours::stripAlt);
+    pflButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd49a32));
+    pflButton.setColour (juce::TextButton::textColourOffId, hl::colours::textDim);
+    pflButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    pflButton.setLookAndFeel (&smallButtons);
+    pflButton.onClick = [this] { pflVisualActive = pflButton.getToggleState(); };
+    addAndMakeVisible (pflButton);
+
     muteButton.setButtonText ("MUTE");
     muteButton.setLookAndFeel (&smallButtons);
     muteButton.setClickingTogglesState (true);
@@ -300,6 +311,8 @@ void ChannelStripComponent::resized()
     inButton.setBounds (area.removeFromTop (17));
     area.removeFromTop (2);
     modeButton.setBounds (area.removeFromTop (17));
+    area.removeFromTop (2);
+    pflButton.setBounds (area.removeFromTop (17));
     area.removeFromTop (4);
 
     // Reservar la zona inferior para la salida. Los slots ocupan el espacio
