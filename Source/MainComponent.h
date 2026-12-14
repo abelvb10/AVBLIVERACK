@@ -25,7 +25,7 @@ public:
     void resized() override;
 
 private:
-    enum class Page { mix, patch, setup };
+    enum class Page { overview, rack, show, patch, setup };
 
     // StripOwner
     void requestAddPlugin (int stripIndex, juce::Component* anchor) override;
@@ -75,6 +75,10 @@ private:
     void newSession();
     void loadNextPending();
     void updateSetupInfo();
+    void rebuildRackView();
+    void showRackPlugin (int slotIndex);
+    void refreshSessionHistory();
+    void addSessionToHistory (const juce::File& file);
 
     // Orden de declaracion = inverso al de destruccion: primero se destruyen las
     // ventanas (y sus editores), despues los plugins (dentro del motor) y por
@@ -86,14 +90,20 @@ private:
 
     // Cabecera
     juce::Label headerName, headerInfo, statusLabel;
-    juce::TextButton mixTab, patchTab, setupTab, saveButton;
+    juce::TextButton overviewTab, rackTab, showTab, patchTab, setupTab;
 
     // Capas (bancos de 16 canales)
     juce::Label layersTitle;
     std::vector<std::unique_ptr<juce::TextButton>> layerButtons;
 
     // Paginas
-    juce::Component mixView;
+    juce::Component mixView, rackView, showView;
+    juce::Label rackTitle, rackChainTitle, showTitle, sessionHistoryLabel;
+    juce::TextButton showNewButton, showOpenButton, showSaveButton, showSaveAsButton;
+    std::vector<std::unique_ptr<juce::TextButton>> rackPluginButtons;
+    std::unique_ptr<juce::AudioProcessorEditor> rackEditor;
+    juce::AudioPluginInstance* rackEditorPlugin = nullptr;
+    juce::StringArray sessionHistory;
     std::vector<std::unique_ptr<ChannelStripComponent>> stripComps;
     PluginLibraryPanel libraryPanel;
     RoutingPanel routingPanel;
@@ -105,7 +115,7 @@ private:
     juce::StringArray failedPlugins;
     int totalPending = 0;
 
-    Page page = Page::mix;
+    Page page = Page::overview;
     int currentLayer = 0;
     int selectedStrip = 0;
     int tick = 0;
