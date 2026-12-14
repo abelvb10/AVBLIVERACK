@@ -376,7 +376,20 @@ void PluginLibraryPanel::paintListBoxItem (int row, juce::Graphics& g, int width
     }
 }
 
-void PluginLibraryPanel::listBoxItemClicked (int row, const juce::MouseEvent&)\n{\n    if (! juce::isPositiveAndBelow (row, (int) displayRows.size())) return;\n    const auto& item = displayRows[(size_t) row];\n    if (item.isHeader)\n    {\n        if (collapsedGroups.contains (item.groupKey)) collapsedGroups.removeString (item.groupKey);\n        else collapsedGroups.add (item.groupKey);\n        rebuildList();\n    }\n}
+void PluginLibraryPanel::listBoxItemClicked (int row, const juce::MouseEvent&)
+{
+    if (! juce::isPositiveAndBelow (row, (int) displayRows.size()))
+        return;
+    const auto& item = displayRows[(size_t) row];
+    if (item.isHeader)
+    {
+        if (collapsedGroups.contains (item.groupKey))
+            collapsedGroups.removeString (item.groupKey);
+        else
+            collapsedGroups.add (item.groupKey);
+        rebuildList();
+    }
+}
 
 void PluginLibraryPanel::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 {
@@ -391,11 +404,12 @@ void PluginLibraryPanel::returnKeyPressed (int row)
 juce::var PluginLibraryPanel::getDragSourceDescription (const juce::SparseSet<int>& selectedRows)
 {
     const int row = selectedRows.size() > 0 ? selectedRows[0] : -1;
-
-    if (! juce::isPositiveAndBelow (row, (int) shown.size()))
+    if (! juce::isPositiveAndBelow (row, (int) displayRows.size()))
         return {};
-
-    return "AVBPLUGIN:" + shown[(size_t) row].createIdentifierString();
+    const int pluginIndex = displayRows[(size_t) row].pluginIndex;
+    if (! juce::isPositiveAndBelow (pluginIndex, (int) shown.size()))
+        return {};
+    return "AVBPLUGIN:" + shown[(size_t) pluginIndex].createIdentifierString();
 }
 
 void PluginLibraryPanel::textEditorTextChanged (juce::TextEditor&)
@@ -429,10 +443,13 @@ bool PluginLibraryPanel::keyPressed (const juce::KeyPress& key, juce::Component*
 
 void PluginLibraryPanel::choose (int row)
 {
-    if (! juce::isPositiveAndBelow (row, (int) shown.size()))
+    if (! juce::isPositiveAndBelow (row, (int) displayRows.size()))
+        return;
+    const int pluginIndex = displayRows[(size_t) row].pluginIndex;
+    if (! juce::isPositiveAndBelow (pluginIndex, (int) shown.size()))
         return;
 
-    const auto desc = shown[(size_t) row];
+    const auto desc = shown[(size_t) pluginIndex];
     auto callback = onChosenCallback;
 
     if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
