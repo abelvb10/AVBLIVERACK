@@ -47,9 +47,18 @@ void MeterBar::setLevels (float peak0, float peak1, int channels)
 
 void MeterBar::paint (juce::Graphics& g)
 {
-    auto area = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    auto area = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (juce::Colour (0xff080d12));
     g.fillRoundedRectangle (area, 2.0f);
+
+    // Marcas de referencia del medidor vertical: -18, -12, -6 y 0 dB.
+    g.setColour (juce::Colour (0xff53616b).withAlpha (0.62f));
+    for (float db : { -18.0f, -12.0f, -6.0f, 0.0f })
+    {
+        const float norm = juce::jmap (db, -60.0f, 6.0f, 0.0f, 1.0f);
+        const float y = area.getBottom() - 1.0f - norm * (area.getHeight() - 2.0f);
+        g.drawHorizontalLine (juce::roundToInt (y), area.getX() + 1.0f, area.getRight() - 1.0f);
+    }
 
     const float gap = 1.5f;
     const float barW = (area.getWidth() - gap * (float) (numChannels + 1)) / (float) numChannels;
@@ -61,12 +70,15 @@ void MeterBar::paint (juce::Graphics& g)
         const auto bar = juce::Rectangle<float> (x, area.getBottom() - 1.0f - h, barW, h);
 
         juce::ColourGradient grad (juce::Colour (0xffe0463c), 0.0f, area.getY(),
-                                   juce::Colour (0xff2bb35c), 0.0f, area.getBottom(), false);
-        grad.addColour (0.22, juce::Colour (0xffe0a030));
-        grad.addColour (0.40, juce::Colour (0xff6cc24a));
+                                   juce::Colour (0xff27b45b), 0.0f, area.getBottom(), false);
+        grad.addColour (0.22, juce::Colour (0xffe5a331));
+        grad.addColour (0.40, juce::Colour (0xff70c64c));
         g.setGradientFill (grad);
         g.fillRect (bar);
     }
+
+    g.setColour (juce::Colour (0xff43515d));
+    g.drawRoundedRectangle (area, 2.0f, 1.0f);
 }
 
 //==============================================================================
@@ -266,16 +278,25 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
 
 void ChannelStripComponent::paint (juce::Graphics& g)
 {
-    g.setColour (hl::colours::strip);
-    g.fillRect (getLocalBounds().reduced (1));
+    auto bounds = getLocalBounds().reduced (1);
+    g.setColour (juce::Colour (0xff202a34));
+    g.fillRect (bounds);
 
-    g.setColour (hl::colours::outline);
-    g.drawRect (getLocalBounds().reduced (1), 1);
+    // Separadores verticales y cabecera de identificación por canal.
+    g.setColour (juce::Colour (0xff354451));
+    g.drawRect (bounds, 1);
+    g.setColour (juce::Colour (0xff293744));
+    g.fillRect (bounds.removeFromTop (13));
 
-    // Numero de canal
-    g.setColour (hl::colours::textDim);
-    g.setFont (9.5f);
-    g.drawText (juce::String (index + 1), 4, 2, 30, 11, juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0xff9aaab6));
+    g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+    g.drawText (juce::String (index + 1).paddedLeft ('0', 2),
+                3, 1, juce::jmax (18, getWidth() - 6), 11,
+                juce::Justification::centred);
+
+    // Línea inferior de la cabecera.
+    g.setColour (juce::Colour (0xff40515e));
+    g.drawHorizontalLine (13, 1.0f, (float) getWidth() - 1.0f);
 }
 
 void ChannelStripComponent::paintOverChildren (juce::Graphics& g)
