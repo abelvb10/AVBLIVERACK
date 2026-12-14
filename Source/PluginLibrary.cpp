@@ -45,7 +45,7 @@ void PluginLibrary::saveList()
 void PluginLibrary::run()
 {
     scanning.store (true);
-    setStatus (hl::T ("Buscando plugins nuevos..."));
+    setStatus (hl::T ("Buscando y verificando todos los plugins VST3..."));
 
     for (int i = 0; i < formatManager.getNumFormats() && ! threadShouldExit(); ++i)
     {
@@ -54,13 +54,32 @@ void PluginLibrary::run()
         if (format->getName() != "VST3")
             continue;
 
+        // Waves instala WaveShell como VST3 en la carpeta comun de Windows.
+        // La añadimos explicitamente por si la lista de ubicaciones por defecto
+        // del host o la configuracion del sistema no la incluye.
+        auto searchPaths = format->getDefaultLocationsToSearch();
+
+       #if JUCE_WINDOWS
+        const auto programFiles = juce::SystemStats::getEnvironmentVariable (
+            "ProgramW6432",
+            juce::SystemStats::getEnvironmentVariable ("ProgramFiles", "C:\\Program Files"));
+        const auto vst3Directory = juce::File (programFiles)
+                                       .getChildFile ("Common Files")
+                                       .getChildFile ("VST3");
+        if (vst3Directory.isDirectory())
+            searchPaths.add (vst3Directory);
+       #endif
+
         juce::PluginDirectoryScanner scanner (knownPlugins, *format,
-                                              format->getDefaultLocationsToSearch(),
+                                              searchPaths,
                                               true, deadMansFile, false);
         juce::String current;
         int count = 0;
 
-        while (! threadShouldExit() && scanner.scanNextFile (true, current))
+        // false fuerza a JUCE a volver a inspeccionar tambien los plugins ya
+        // presentes en plugins.xml. Es importante para WaveShell: una entrada
+        // antigua o incompleta no debe impedir que se vuelva a descubrir.
+        while (! threadShouldExit() && scanner.scanNextFile (false, current))
         {
             ++count;
             setStatus (hl::T ("Escaneando: ") + current);
