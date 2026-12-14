@@ -97,6 +97,41 @@ void PluginLibrary::run()
                 saveList();
         }
 
+        // Waves VST3: algunos WaveShell aparecen como DLL .vst3 sueltos en
+        // Windows. Los escaneamos explícitamente además del recorrido genérico,
+        // para no depender de cómo JUCE recorra el directorio VST3.
+       #if JUCE_WINDOWS
+        if (vst3Directory.isDirectory())
+        {
+            juce::Array<juce::File> waveShellFiles;
+            vst3Directory.findChildFiles (waveShellFiles, juce::File::findFiles,
+                                          false, "WaveShell*-VST3*_x64.vst3");
+
+            for (const auto& waveShell : waveShellFiles)
+            {
+                if (threadShouldExit())
+                    break;
+
+                // El módulo ARA no es el WaveShell de efectos que queremos listar.
+                if (waveShell.getFileName().containsIgnoreCase ("-ARA"))
+                    continue;
+
+                setStatus (hl::T ("Inspeccionando Waves WaveShell: ") + waveShell.getFileName());
+
+                juce::OwnedArray<juce::PluginDescription> waveTypes;
+                knownPlugins.scanAndAddFile (waveShell.getFullPathName(), false,
+                                             waveTypes, *format);
+
+                setStatus (hl::T ("Waves WaveShell: ") + waveShell.getFileName()
+                           + " — " + juce::String (waveTypes.size())
+                           + hl::T (" efectos encontrados"));
+
+                // Persistir también los resultados parciales por si hay varios shells.
+                saveList();
+            }
+        }
+       #endif
+
         // Quitar de la biblioteca los plugins que ya no estan instalados.
         for (const auto& desc : knownPlugins.getTypes())
             if (desc.pluginFormatName == "VST3" && ! juce::File (desc.fileOrIdentifier).exists())
