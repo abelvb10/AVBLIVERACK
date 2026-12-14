@@ -189,16 +189,17 @@ MainComponent::~MainComponent()
 //==============================================================================
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (hl::colours::background);
+    g.fillAll (juce::Colour (0xff111820));
 
-    // Cabecera
-    g.setColour (hl::colours::panel);
+    // Cabecera oscura y separador superior, estilo consola digital.
+    g.setColour (juce::Colour (0xff1b252f));
     g.fillRect (0, 0, getWidth(), 54);
-    g.setColour (hl::colours::outline);
+    g.setColour (juce::Colour (0xff344452));
     g.drawHorizontalLine (53, 0.0f, (float) getWidth());
 
-    // Marca
-    g.setColour (hl::colours::accent);
+    // Marca y linea de acento.
+    g.setColour (juce::Colour (0xff168dcc));
+    g.fillRect (0, 0, 4, 54);
     g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
     g.drawText ("AVBLiveRack", getWidth() - 116, 1, 110, 13, juce::Justification::centredRight);
 }
@@ -231,23 +232,28 @@ void MainComponent::resized()
     statusLabel.setBounds (header.reduced (8, 12));
 
     const bool isOverview = (page == Page::overview);
-    auto left = isOverview ? r.removeFromLeft (112) : juce::Rectangle<int>();
-    auto right = isOverview ? r.removeFromRight (250) : juce::Rectangle<int>();
+    auto left = isOverview ? r.removeFromLeft (116) : juce::Rectangle<int>();
+    auto right = isOverview ? r.removeFromRight (224) : juce::Rectangle<int>();
 
-    layersTitle.setBounds (left.removeFromTop (28));
-    left.removeFromTop (2);
-
-    for (auto& b : layerButtons) b->setBounds (left.removeFromTop (40).reduced (6, 3));
-    for (size_t i = 0; i < customLayerButtons.size(); ++i)
+    if (isOverview)
     {
-        auto row = left.removeFromTop (40).reduced (3, 3);
-        auto controls = row.removeFromRight (48);
-        customLayerButtons[i]->setBounds (row);
-        customLayerUpButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
-        customLayerDownButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
-        customLayerDeleteButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
+        left.reduce (0, 4);
+        right.reduce (0, 4);
+        layersTitle.setBounds (left.removeFromTop (30).reduced (5, 0));
+        left.removeFromTop (3);
+
+        for (auto& b : layerButtons) b->setBounds (left.removeFromTop (34).reduced (5, 2));
+        for (size_t i = 0; i < customLayerButtons.size(); ++i)
+        {
+            auto row = left.removeFromTop (34).reduced (3, 2);
+            auto controls = row.removeFromRight (42);
+            customLayerButtons[i]->setBounds (row);
+            customLayerUpButtons[i]->setBounds (controls.removeFromLeft (14).reduced (1));
+            customLayerDownButtons[i]->setBounds (controls.removeFromLeft (14).reduced (1));
+            customLayerDeleteButtons[i]->setBounds (controls.removeFromLeft (14).reduced (1));
+        }
+        addCustomLayerButton.setBounds (left.removeFromTop (34).reduced (4, 2));
     }
-    addCustomLayerButton.setBounds (left.removeFromTop (40).reduced (4, 3));
 
     libraryPanel.setBounds (right);
     mixView.setBounds (r);
@@ -422,13 +428,18 @@ void MainComponent::rebuildStripComponents()
 
 void MainComponent::layoutStrips()
 {
-    const int w = juce::jmax (40, mixView.getWidth() / juce::jmax (1, (int) stripComps.size()));
+    const int count = juce::jmax (1, (int) stripComps.size());
+    const int width = mixView.getWidth();
+    const int baseWidth = width / count;
     int x = 0;
 
-    for (auto& c : stripComps)
+    // Los bancos estándar muestran hasta 16 strips compactos, todos alineados.
+    for (int i = 0; i < (int) stripComps.size(); ++i)
     {
-        c->setBounds (x, 0, w, mixView.getHeight());
-        x += w;
+        const int nextX = (i == (int) stripComps.size() - 1)
+                        ? width : (i + 1) * baseWidth;
+        stripComps[(size_t) i]->setBounds (x, 0, juce::jmax (1, nextX - x), mixView.getHeight());
+        x = nextX;
     }
 }
 
