@@ -19,6 +19,7 @@ public:
     void startScan();
     bool isScanning() const noexcept             { return scanning.load(); }
     juce::String getStatus() const;
+    juce::String getWavesSummary() const;
     juce::KnownPluginList& getList() noexcept    { return knownPlugins; }
 
 private:
@@ -28,7 +29,8 @@ private:
 
     juce::AudioPluginFormatManager& formatManager;
     juce::KnownPluginList knownPlugins;
-    juce::File listFile, deadMansFile;
+    juce::File listFile, deadMansFile, wavesReportFile;
+    juce::String wavesSummary;
 
     std::atomic<bool> scanning { false };
     mutable juce::CriticalSection statusLock;
