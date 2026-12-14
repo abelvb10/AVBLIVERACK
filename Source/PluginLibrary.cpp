@@ -162,6 +162,17 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     searchBox.addKeyListener (this);
     addAndMakeVisible (searchBox);
 
+    for (auto* b : { &manufacturerModeButton, &categoryModeButton })
+    {
+        b->setClickingTogglesState (false);
+        b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
+        b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        addAndMakeVisible (*b);
+    }
+    manufacturerModeButton.onClick = [this] { setGroupingMode (true); };
+    categoryModeButton.onClick = [this] { setGroupingMode (false); };
+    setGroupingMode (true);
+
     listBox.setModel (this);
     listBox.setRowHeight (24);
     listBox.setColour (juce::ListBox::backgroundColourId, hl::colours::background);
@@ -191,6 +202,10 @@ void PluginLibraryPanel::resized()
 {
     auto area = getLocalBounds().reduced (6);
     searchBox.setBounds (area.removeFromTop (26));
+    area.removeFromTop (5);
+    auto modes = area.removeFromTop (25);
+    manufacturerModeButton.setBounds (modes.removeFromLeft (modes.getWidth() / 2).reduced (1));
+    categoryModeButton.setBounds (modes.reduced (1));
     area.removeFromTop (4);
     statusLabel.setBounds (area.removeFromBottom (18));
     listBox.setBounds (area);
@@ -202,9 +217,48 @@ void PluginLibraryPanel::visibilityChanged()
         searchBox.grabKeyboardFocus();
 }
 
+juce::String PluginLibraryPanel::getCategoryFor (const juce::PluginDescription& d) const
+{
+    const auto source = (d.category + " " + d.name + " " + d.manufacturerName).toLowerCase();
+    if (source.contains ("equal") || source.contains ("\beq\b") || source.contains ("filter"))
+        return "Ecualizadores y filtros";
+    if (source.contains ("compress") || source.contains ("limiter") || source.contains ("gate")
+        || source.contains ("dynamics") || source.contains ("expander") || source.contains ("distress"))
+        return "Dinámica";
+    if (source.contains ("reverb") || source.contains ("room") || source.contains ("hall"))
+        return "Reverbs";
+    if (source.contains ("delay") || source.contains ("echo"))
+        return "Delays";
+    if (source.contains ("tune") || source.contains ("pitch") || source.contains ("vocal") || source.contains ("autotune"))
+        return "Afinación y voz";
+    if (source.contains ("chorus") || source.contains ("flanger") || source.contains ("phaser")
+        || source.contains ("modulation") || source.contains ("stereo"))
+        return "Modulación y estéreo";
+    if (source.contains ("saturat") || source.contains ("distort") || source.contains ("fuzz")
+        || source.contains ("drive") || source.contains ("exciter"))
+        return "Saturación y distorsión";
+    if (source.contains ("meter") || source.contains ("analy") || source.contains ("utility"))
+        return "Medición y utilidades";
+    if (d.category.isNotEmpty())
+        return d.category;
+    return "Otros";
+}
+
+void PluginLibraryPanel::setGroupingMode (bool byManufacturer)
+{
+    groupByManufacturer = byManufacturer;
+    manufacturerModeButton.setColour (juce::TextButton::buttonColourId,
+                                      byManufacturer ? hl::colours::accentDim : hl::colours::header);
+    categoryModeButton.setColour (juce::TextButton::buttonColourId,
+                                  byManufacturer ? hl::colours::header : hl::colours::accentDim);
+    collapsedGroups.clear();
+    rebuildList();
+}
+
 void PluginLibraryPanel::rebuildList()
 {
     shown.clear();
+    displayRows.clear();
 
     juce::StringArray tokens;
     tokens.addTokens (searchBox.getText().toLowerCase(), " ", "");
@@ -215,13 +269,12 @@ void PluginLibraryPanel::rebuildList()
         if (desc.isInstrument)
             continue;
 
-        const auto haystack = (desc.name + " " + desc.manufacturerName + " " + desc.category).toLowerCase();
+        const auto haystack = (desc.name + " " + desc.manufacturerName + " "
+                               + desc.category + " " + getCategoryFor (desc)).toLowerCase();
         bool all = true;
-
         for (const auto& t : tokens)
             if (! haystack.contains (t))
                 all = false;
-
         if (all)
             shown.push_back (desc);
     }
@@ -229,15 +282,45 @@ void PluginLibraryPanel::rebuildList()
     std::sort (shown.begin(), shown.end(),
                [] (const juce::PluginDescription& a, const juce::PluginDescription& b)
                {
-                   return a.name.compareIgnoreCase (b.name) < 0;
+                   const auto ag = a.manufacturerName.isNotEmpty() ? a.manufacturerName : "Otros fabricantes";
+                   const auto bg = b.manufacturerName.isNotEmpty() ? b.manufacturerName : "Otros fabricantes";
+                   const int groupCompare = ag.compareIgnoreCase (bg);
+                   return groupCompare == 0 ? a.name.compareIgnoreCase (b.name) < 0 : groupCompare < 0;
                });
+
+    std::vector<std::pair<juce::String, std::vector<int>>> groups;
+    for (int i = 0; i < (int) shown.size(); ++i)
+    {
+        const auto key = groupByManufacturer
+                       ? (shown[(size_t) i].manufacturerName.isNotEmpty()
+                              ? shown[(size_t) i].manufacturerName : "Otros fabricantes")
+                       : getCategoryFor (shown[(size_t) i]);
+        auto it = std::find_if (groups.begin(), groups.end(),
+                                [&key] (const auto& group) { return group.first == key; });
+        if (it == groups.end())
+        {
+            groups.push_back ({ key, {} });
+            it = std::prev (groups.end());
+        }
+        it->second.push_back (i);
+    }
+
+    std::sort (groups.begin(), groups.end(),
+               [] (const auto& a, const auto& b) { return a.first.compareIgnoreCase (b.first) < 0; });
+
+    for (const auto& group : groups)
+    {
+        displayRows.push_back ({ true, group.first, group.first, -1 });
+        if (collapsedGroups.contains (group.first))
+            continue;
+        for (const int index : group.second)
+            displayRows.push_back ({ false, shown[(size_t) index].name, group.first, index });
+    }
 
     listBox.updateContent();
     listBox.repaint();
-
-    if (! shown.empty())
+    if (! displayRows.empty())
         listBox.selectRow (0);
-
     timerCallback();
 }
 
@@ -256,29 +339,44 @@ void PluginLibraryPanel::changeListenerCallback (juce::ChangeBroadcaster*)
 
 int PluginLibraryPanel::getNumRows()
 {
-    return (int) shown.size();
+    return (int) displayRows.size();
 }
 
 void PluginLibraryPanel::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
 {
-    if (! juce::isPositiveAndBelow (row, (int) shown.size()))
+    if (! juce::isPositiveAndBelow (row, (int) displayRows.size()))
         return;
+
+    const auto& item = displayRows[(size_t) row];
+    if (item.isHeader)
+    {
+        g.fillAll (hl::colours::header);
+        g.setColour (hl::colours::accent);
+        g.fillRect (0, 0, 3, height);
+        g.setColour (hl::colours::text);
+        g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+        const auto marker = collapsedGroups.contains (item.groupKey) ? "+ " : "− ";
+        g.drawText (marker + item.title, 10, 0, width - 18, height, juce::Justification::centredLeft, true);
+        return;
+    }
 
     if (selected)
         g.fillAll (hl::colours::accentDim);
 
-    const auto& d = shown[(size_t) row];
-
+    const auto& d = shown[(size_t) item.pluginIndex];
     g.setColour (hl::colours::text);
-    g.setFont (13.5f);
-    g.drawText (d.name, 8, 0, width - 150, height, juce::Justification::centredLeft, true);
-
-    g.setColour (hl::colours::textDim);
-    g.setFont (12.0f);
-    g.drawText (d.manufacturerName, width - 146, 0, 140, height, juce::Justification::centredRight, true);
+    g.setFont (13.0f);
+    g.drawText (d.name, 20, 0, width - 155, height, juce::Justification::centredLeft, true);
+    if (groupByManufacturer)
+    {
+        g.setColour (hl::colours::textDim);
+        g.setFont (11.5f);
+        g.drawText (getCategoryFor (d), width - 150, 0, 142, height,
+                    juce::Justification::centredRight, true);
+    }
 }
 
-void PluginLibraryPanel::listBoxItemClicked (int, const juce::MouseEvent&) {}
+void PluginLibraryPanel::listBoxItemClicked (int row, const juce::MouseEvent&)\n{\n    if (! juce::isPositiveAndBelow (row, (int) displayRows.size())) return;\n    const auto& item = displayRows[(size_t) row];\n    if (item.isHeader)\n    {\n        if (collapsedGroups.contains (item.groupKey)) collapsedGroups.removeString (item.groupKey);\n        else collapsedGroups.add (item.groupKey);\n        rebuildList();\n    }\n}
 
 void PluginLibraryPanel::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 {
