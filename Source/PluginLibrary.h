@@ -72,14 +72,21 @@ private:
 
     void rebuildList();
     void choose (int row);
+    juce::String getCategoryFor (const juce::PluginDescription& description) const;
+    void setGroupingMode (bool byManufacturer);
 
     PluginLibrary& library;
     std::function<void (const juce::PluginDescription&)> onChosenCallback;
 
     juce::TextEditor searchBox;
+    juce::TextButton manufacturerModeButton { "FABRICANTE" }, categoryModeButton { "CATEGORÍA" };
     juce::ListBox listBox;
     juce::Label statusLabel;
     std::vector<juce::PluginDescription> shown;
+    struct DisplayRow { bool isHeader = false; juce::String title, groupKey; int pluginIndex = -1; };
+    std::vector<DisplayRow> displayRows;
+    juce::StringArray collapsedGroups;
+    bool groupByManufacturer = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginLibraryPanel)
 };
