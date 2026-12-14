@@ -220,7 +220,7 @@ void PluginLibraryPanel::visibilityChanged()
 juce::String PluginLibraryPanel::getCategoryFor (const juce::PluginDescription& d) const
 {
     const auto source = (d.category + " " + d.name + " " + d.manufacturerName).toLowerCase();
-    if (source.contains ("equal") || source.contains ("\beq\b") || source.contains ("filter"))
+    if (source.contains ("equal") || source.contains (" eq ") || source.startsWith ("eq ") || source.endsWith (" eq") || source.contains ("filter"))
         return "Ecualizadores y filtros";
     if (source.contains ("compress") || source.contains ("limiter") || source.contains ("gate")
         || source.contains ("dynamics") || source.contains ("expander") || source.contains ("distress"))
