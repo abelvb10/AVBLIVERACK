@@ -21,6 +21,8 @@ private:
     juce::AudioDeviceManager& deviceManager;
 
     juce::AudioDeviceSelectorComponent selector;
+    juce::Label wasapiModeLabel;
+    juce::ComboBox wasapiModeBox;
     juce::Viewport selectorViewport;
     juce::TextButton allChannelsButton;
 
