@@ -116,15 +116,24 @@ void PluginLibrary::run()
                 if (waveShell.getFileName().containsIgnoreCase ("-ARA"))
                     continue;
 
-                setStatus (hl::T ("Inspeccionando Waves WaveShell: ") + waveShell.getFileName());
+                const auto waveShellPath = waveShell.getFullPathName();
+
+                setStatus (hl::T ("Reintentando Waves WaveShell: ") + waveShell.getFileName());
+
+                // JUCE puede haber incluido el WaveShell en la lista negra
+                // durante el escaneo general. scanAndAddFile omite por completo
+                // cualquier ruta que siga en esa lista, incluso con rescan=false.
+                // Lo quitamos antes del intento explícito para permitir la carga.
+                knownPlugins.removeFromBlacklist (waveShellPath);
 
                 juce::OwnedArray<juce::PluginDescription> waveTypes;
-                knownPlugins.scanAndAddFile (waveShell.getFullPathName(), false,
-                                             waveTypes, *format);
+                const bool wavesFound = knownPlugins.scanAndAddFile (waveShellPath, false,
+                                                                      waveTypes, *format);
 
                 setStatus (hl::T ("Waves WaveShell: ") + waveShell.getFileName()
                            + " — " + juce::String (waveTypes.size())
-                           + hl::T (" efectos encontrados"));
+                           + (wavesFound ? hl::T (" efectos encontrados")
+                                         : hl::T (" efectos encontrados (JUCE no pudo cargar este WaveShell)")));
 
                 // Persistir también los resultados parciales por si hay varios shells.
                 saveList();
