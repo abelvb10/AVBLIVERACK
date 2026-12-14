@@ -297,7 +297,7 @@ void MainComponent::rebuildLayerButtons()
         b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
         b->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         b->onClick = [this, l] { showLayer (l); };
-        b->setVisible (page == Page::mix);
+        b->setVisible (page == Page::overview);
         addAndMakeVisible (*b);
         layerButtons.push_back (std::move (b));
     }
