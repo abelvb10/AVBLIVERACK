@@ -196,7 +196,10 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     }
 
     fader.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    fader.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 17);
+    fader.setColour (juce::Slider::textBoxTextColourId, hl::colours::text);
+    fader.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff151b22));
+    fader.setColour (juce::Slider::textBoxOutlineColourId, hl::colours::outline);
     fader.setRange (minDb, maxDb, 0.1);
     fader.setValue (0.0, juce::dontSendNotification);
     fader.setDoubleClickReturnValue (true, 0.0);
@@ -214,7 +217,10 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     };
     addAndMakeVisible (fader);
     gainInKnob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    gainInKnob.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    gainInKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 17);
+    gainInKnob.setColour (juce::Slider::textBoxTextColourId, hl::colours::text);
+    gainInKnob.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff151b22));
+    gainInKnob.setColour (juce::Slider::textBoxOutlineColourId, hl::colours::outline);
     gainInKnob.setRange (minDb, maxDb, 0.1);
     gainInKnob.setValue (0.0, juce::dontSendNotification);
     gainInKnob.setDoubleClickReturnValue (true, 0.0);
@@ -286,8 +292,8 @@ void ChannelStripComponent::resized()
     area.removeFromTop (10); // numero de canal
     nameLabel.setBounds (area.removeFromTop (18));
     area.removeFromTop (2);
-    inputMeter.setBounds (area.removeFromTop (9).reduced (2, 1));
-    gainInKnob.setBounds (area.removeFromTop (38).reduced (2, 0));
+    inputMeter.setBounds (area.removeFromTop (30).reduced (2, 1));
+    gainInKnob.setBounds (area.removeFromTop (57).reduced (2, 0));
     gainInLabel.setBounds (area.removeFromTop (10));
 
     area.removeFromTop (3);
@@ -298,7 +304,7 @@ void ChannelStripComponent::resized()
 
     // Reservar la zona inferior para la salida. Los slots ocupan el espacio
     // intermedio disponible y se reparten para formar el rack vertical.
-    const int outputSectionHeight = 17 + 3 + 18 + 3 + 10 + 38 + 10 + 9 + 5;
+    const int outputSectionHeight = 17 + 3 + 18 + 3 + 10 + 57 + 10 + 30 + 5;
     auto outputArea = area.removeFromBottom (juce::jmin (area.getHeight(), outputSectionHeight));
     area.removeFromBottom (3);
 
@@ -321,9 +327,9 @@ void ChannelStripComponent::resized()
     muteButton.setBounds (outputArea.removeFromTop (18));
     outputArea.removeFromTop (3);
     gainOutLabel.setBounds (outputArea.removeFromTop (10));
-    fader.setBounds (outputArea.removeFromTop (38).reduced (2, 0));
+    fader.setBounds (outputArea.removeFromTop (57).reduced (2, 0));
     dbLabel.setBounds (outputArea.removeFromTop (10));
-    meter.setBounds (outputArea.removeFromTop (9).reduced (2, 1));
+    meter.setBounds (outputArea.removeFromTop (30).reduced (2, 1));
 }
 
 void ChannelStripComponent::setSelected (bool shouldBeSelected)
@@ -438,18 +444,17 @@ void ChannelStripComponent::refreshState()
     if (muteButton.getToggleState() != st.muted.load())
         muteButton.setToggleState (st.muted.load(), juce::dontSendNotification);
 
+    if (! gainInKnob.isMouseButtonDown())
+        gainInKnob.setValue (gainToDb (st.inputGain.load()), juce::dontSendNotification);
+
     if (! fader.isMouseButtonDown())
     {
         const float db = gainToDb (st.outputGain.load());
-        gainInKnob.setValue (gainToDb (st.inputGain.load()), juce::dontSendNotification);
-
         if (std::abs ((float) fader.getValue() - db) > 0.05f)
-        {
             fader.setValue (db, juce::dontSendNotification);
-            dbLabel.setText (db <= minDb + 0.05f ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e"))
-                                                  : juce::String (db, 1),
-                             juce::dontSendNotification);
-        }
+        dbLabel.setText (db <= minDb + 0.05f ? juce::String (juce::CharPointer_UTF8 ("-\\xe2\\x88\\x9e"))
+                                              : juce::String (db, 1),
+                         juce::dontSendNotification);
     }
 
     for (int i = 0; i < hl::maxSlotsPerStrip; ++i)
