@@ -454,6 +454,36 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     statusLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
     addAndMakeVisible (statusLabel);
 
+    liveFxTitle.setText ("LIVE FX", juce::dontSendNotification);
+    liveFxTitle.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    liveFxTitle.setJustificationType (juce::Justification::centred);
+    liveFxTitle.setColour (juce::Label::textColourId, hl::colours::text);
+    addAndMakeVisible (liveFxTitle);
+
+    const std::pair<const char*, const char*> quickFilters[] {
+        { "Reverb", "reverb" }, { "Distortion", "distortion" },
+        { "Delay", "delay" }, { "Drive", "drive" },
+        { "Chorus", "chorus" }, { "Filter", "filter" },
+        { "Flanger", "flanger" }, { "AutoPan", "pan" },
+        { "Phaser", "phaser" }, { "Send FX", "send" },
+        { "Tremolo", "tremolo" }, { "Talkback", "talkback" },
+        { "RTA", "analyzer" }, { "Meter", "meter" },
+        { "Scope", "scope" }, { "Utility", "utility" }
+    };
+
+    for (const auto& item : quickFilters)
+    {
+        auto button = std::make_unique<juce::TextButton> (item.first);
+        button->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff111820));
+        button->setColour (juce::TextButton::buttonOnColourId, hl::colours::accentDim);
+        button->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        button->setTooltip (juce::String ("Filtrar plugins: ") + item.first);
+        const juce::String query (item.second);
+        button->onClick = [this, query] { searchBox.setText (query); };
+        addAndMakeVisible (*button);
+        liveFxButtons.push_back (std::move (button));
+    }
+
     library.getList().addChangeListener (this);
     rebuildList();
     startTimerHz (2);
@@ -472,14 +502,33 @@ void PluginLibraryPanel::paint (juce::Graphics& g)
 
 void PluginLibraryPanel::resized()
 {
-    auto area = getLocalBounds().reduced (6);
-    searchBox.setBounds (area.removeFromTop (26));
-    area.removeFromTop (5);
-    auto modes = area.removeFromTop (25);
+    auto area = getLocalBounds().reduced (5);
+    searchBox.setBounds (area.removeFromTop (25));
+    area.removeFromTop (4);
+    auto modes = area.removeFromTop (24);
     manufacturerModeButton.setBounds (modes.removeFromLeft (modes.getWidth() / 2).reduced (1));
     categoryModeButton.setBounds (modes.reduced (1));
-    area.removeFromTop (4);
-    statusLabel.setBounds (area.removeFromBottom (18));
+    area.removeFromTop (3);
+
+    statusLabel.setBounds (area.removeFromBottom (16));
+    area.removeFromBottom (2);
+
+    const int fxHeight = juce::jmin (194, juce::jmax (150, area.getHeight() / 3));
+    auto fxArea = area.removeFromBottom (fxHeight);
+    liveFxTitle.setBounds (fxArea.removeFromTop (21));
+    fxArea.removeFromTop (2);
+    const int gap = 3;
+    const int buttonW = (fxArea.getWidth() - gap) / 2;
+    const int buttonH = juce::jmax (18, (fxArea.getHeight() - 7 * 2) / 8);
+    for (size_t i = 0; i < liveFxButtons.size(); ++i)
+    {
+        const int row = (int) i / 2;
+        const int col = (int) i % 2;
+        liveFxButtons[i]->setBounds (fxArea.getX() + col * (buttonW + gap),
+                                     fxArea.getY() + row * (buttonH + 2),
+                                     buttonW, buttonH);
+    }
+    area.removeFromBottom (3);
     listBox.setBounds (area);
 }
 
