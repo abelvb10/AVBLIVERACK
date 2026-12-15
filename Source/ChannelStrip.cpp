@@ -188,7 +188,6 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     pflButton.setColour (juce::TextButton::textColourOffId, hl::colours::textDim);
     pflButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
     pflButton.setLookAndFeel (&smallButtons);
-    pflButton.onClick = [this] { pflVisualActive = pflButton.getToggleState(); };
     addAndMakeVisible (pflButton);
 
     muteButton.setButtonText ("MUTE");
