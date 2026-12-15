@@ -232,7 +232,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff168dcc));
     g.fillRect (0, 0, 4, 82);
     g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
-    g.drawText ("AVBLiveRack", getWidth() - 126, 4, 118, 16, juce::Justification::centredRight);
+    g.drawText ("AVBLiveRack", 54, 4, 150, 16, juce::Justification::centredLeft);
 }
 
 void MainComponent::resized()
