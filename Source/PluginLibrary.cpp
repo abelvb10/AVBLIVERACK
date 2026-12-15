@@ -436,6 +436,7 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
 
     for (auto* b : { &manufacturerModeButton, &categoryModeButton })
     {
+        b->setLookAndFeel (&buttonLookAndFeel);
         b->setClickingTogglesState (false);
         b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
         b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
@@ -474,6 +475,7 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     for (const auto& item : quickFilters)
     {
         auto button = std::make_unique<juce::TextButton> (item.first);
+        button->setLookAndFeel (&buttonLookAndFeel);
         button->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff111820));
         button->setColour (juce::TextButton::buttonOnColourId, hl::colours::accentDim);
         button->setColour (juce::TextButton::textColourOffId, hl::colours::text);
