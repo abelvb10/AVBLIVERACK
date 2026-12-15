@@ -114,6 +114,7 @@ MainComponent::MainComponent()
     racksButton.setClickingTogglesState (true);
     racksButton.setToggleState (true, juce::dontSendNotification);
     racksButton.setTooltip ("Vista de racks y canales");
+    racksButton.onClick = [this] { racksButton.setToggleState (true, juce::dontSendNotification); setPage (Page::overview); };
     duganButton.setEnabled (false);
     duganButton.setTooltip ("Automixer Dugan: función todavía no implementada");
 
