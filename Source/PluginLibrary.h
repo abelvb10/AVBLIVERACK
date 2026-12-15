@@ -98,7 +98,8 @@ private:
     juce::TextEditor searchBox;
     juce::TextButton manufacturerModeButton { "FABRICANTE" }, categoryModeButton;
     juce::ListBox listBox;
-    juce::Label statusLabel;
+    juce::Label statusLabel, liveFxTitle;
+    std::vector<std::unique_ptr<juce::TextButton>> liveFxButtons;
     std::vector<juce::PluginDescription> shown;
     struct DisplayRow { bool isHeader = false; juce::String title, groupKey; int pluginIndex = -1; };
     std::vector<DisplayRow> displayRows;
