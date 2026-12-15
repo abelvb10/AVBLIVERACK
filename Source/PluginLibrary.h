@@ -55,6 +55,16 @@ private:
 };
 
 //==============================================================================
+/** Tipografia compacta para el panel lateral estrecho. */
+class LibraryButtonLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    juce::Font getTextButtonFont (juce::TextButton&, int) override
+    {
+        return juce::Font (juce::FontOptions (9.0f));
+    }
+};
+
 /** Lista con buscador para elegir un plugin de la biblioteca. */
 class PluginLibraryPanel : public juce::Component,
                            private juce::ListBoxModel,
@@ -95,10 +105,12 @@ private:
     PluginLibrary& library;
     std::function<void (const juce::PluginDescription&)> onChosenCallback;
 
+    LibraryButtonLookAndFeel buttonLookAndFeel;
     juce::TextEditor searchBox;
     juce::TextButton manufacturerModeButton { "FABRICANTE" }, categoryModeButton;
     juce::ListBox listBox;
-    juce::Label statusLabel;
+    juce::Label statusLabel, liveFxTitle;
+    std::vector<std::unique_ptr<juce::TextButton>> liveFxButtons;
     std::vector<juce::PluginDescription> shown;
     struct DisplayRow { bool isHeader = false; juce::String title, groupKey; int pluginIndex = -1; };
     std::vector<DisplayRow> displayRows;

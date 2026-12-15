@@ -116,7 +116,7 @@ private:
     bool dragOver = false;
 
     juce::Label nameLabel;
-    juce::TextButton inButton, modeButton, outButton, muteButton;
+    juce::TextButton inButton, modeButton, pflButton, outButton, muteButton;
     SlotComponent slots[hl::maxSlotsPerStrip];
     juce::Slider fader, gainInKnob;
     juce::Label dbLabel, gainInLabel, gainOutLabel;

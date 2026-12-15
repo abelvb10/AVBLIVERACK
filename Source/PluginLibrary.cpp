@@ -1,5 +1,6 @@
 #include "PluginLibrary.h"
 #include <algorithm>
+#include <utility>
 
 namespace
 {
@@ -428,6 +429,12 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     : library (lib), onChosenCallback (std::move (onChosen))
 {
     searchBox.setTextToShowWhenEmpty (hl::T ("Buscar plugin o fabricante..."), hl::colours::textDim);
+    searchBox.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff080d13));
+    searchBox.setColour (juce::TextEditor::textColourId, hl::colours::text);
+    searchBox.setColour (juce::TextEditor::outlineColourId, hl::colours::outline);
+    searchBox.setColour (juce::TextEditor::focusedOutlineColourId, hl::colours::accent);
+    searchBox.setColour (juce::TextEditor::highlightColourId, hl::colours::accentDim);
+    searchBox.setColour (juce::TextEditor::highlightedTextColourId, juce::Colours::white);
     searchBox.addListener (this);
     searchBox.addKeyListener (this);
     addAndMakeVisible (searchBox);
@@ -436,6 +443,7 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
 
     for (auto* b : { &manufacturerModeButton, &categoryModeButton })
     {
+        b->setLookAndFeel (&buttonLookAndFeel);
         b->setClickingTogglesState (false);
         b->setColour (juce::TextButton::buttonColourId, hl::colours::header);
         b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
@@ -453,6 +461,37 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     statusLabel.setFont (juce::FontOptions (12.0f));
     statusLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
     addAndMakeVisible (statusLabel);
+
+    liveFxTitle.setText ("LIVE FX", juce::dontSendNotification);
+    liveFxTitle.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    liveFxTitle.setJustificationType (juce::Justification::centred);
+    liveFxTitle.setColour (juce::Label::textColourId, hl::colours::text);
+    addAndMakeVisible (liveFxTitle);
+
+    const std::pair<const char*, const char*> quickFilters[] {
+        { "Reverb", "reverb" }, { "Distortion", "distortion" },
+        { "Delay", "delay" }, { "Drive", "drive" },
+        { "Chorus", "chorus" }, { "Filter", "filter" },
+        { "Flanger", "flanger" }, { "AutoPan", "pan" },
+        { "Phaser", "phaser" }, { "Send FX", "send" },
+        { "Tremolo", "tremolo" }, { "Talkback", "talkback" },
+        { "RTA", "analyzer" }, { "Meter", "meter" },
+        { "Scope", "scope" }, { "Utility", "utility" }
+    };
+
+    for (const auto& item : quickFilters)
+    {
+        auto button = std::make_unique<juce::TextButton> (item.first);
+        button->setLookAndFeel (&buttonLookAndFeel);
+        button->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff111820));
+        button->setColour (juce::TextButton::buttonOnColourId, hl::colours::accentDim);
+        button->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        button->setTooltip (juce::String ("Filtrar plugins: ") + item.first);
+        const juce::String query (item.second);
+        button->onClick = [this, query] { searchBox.setText (query); };
+        addAndMakeVisible (*button);
+        liveFxButtons.push_back (std::move (button));
+    }
 
     library.getList().addChangeListener (this);
     rebuildList();
@@ -472,14 +511,33 @@ void PluginLibraryPanel::paint (juce::Graphics& g)
 
 void PluginLibraryPanel::resized()
 {
-    auto area = getLocalBounds().reduced (6);
-    searchBox.setBounds (area.removeFromTop (26));
-    area.removeFromTop (5);
-    auto modes = area.removeFromTop (25);
+    auto area = getLocalBounds().reduced (5);
+    searchBox.setBounds (area.removeFromTop (25));
+    area.removeFromTop (4);
+    auto modes = area.removeFromTop (24);
     manufacturerModeButton.setBounds (modes.removeFromLeft (modes.getWidth() / 2).reduced (1));
     categoryModeButton.setBounds (modes.reduced (1));
-    area.removeFromTop (4);
-    statusLabel.setBounds (area.removeFromBottom (18));
+    area.removeFromTop (3);
+
+    statusLabel.setBounds (area.removeFromBottom (16));
+    area.removeFromBottom (2);
+
+    const int fxHeight = juce::jmin (194, juce::jmax (150, area.getHeight() / 3));
+    auto fxArea = area.removeFromBottom (fxHeight);
+    liveFxTitle.setBounds (fxArea.removeFromTop (21));
+    fxArea.removeFromTop (2);
+    const int gap = 3;
+    const int buttonW = (fxArea.getWidth() - gap) / 2;
+    const int buttonH = juce::jmax (18, (fxArea.getHeight() - 7 * 2) / 8);
+    for (size_t i = 0; i < liveFxButtons.size(); ++i)
+    {
+        const int row = (int) i / 2;
+        const int col = (int) i % 2;
+        liveFxButtons[i]->setBounds (fxArea.getX() + col * (buttonW + gap),
+                                     fxArea.getY() + row * (buttonH + 2),
+                                     buttonW, buttonH);
+    }
+    area.removeFromBottom (3);
     listBox.setBounds (area);
 }
 
@@ -642,12 +700,14 @@ void PluginLibraryPanel::paintListBoxItem (int row, juce::Graphics& g, int width
 
     const auto& d = shown[(size_t) item.pluginIndex];
     g.setColour (hl::colours::text);
-    g.setFont (13.0f);
-    g.drawText (d.name, 20, 0, width - 155, height, juce::Justification::centredLeft, true);
-    if (groupByManufacturer)
+    g.setFont (juce::FontOptions (11.0f));
+    const bool showCategory = groupByManufacturer && width >= 220;
+    g.drawText (d.name, 20, 0, width - (showCategory ? 155 : 26), height,
+                juce::Justification::centredLeft, true);
+    if (showCategory)
     {
         g.setColour (hl::colours::textDim);
-        g.setFont (11.5f);
+        g.setFont (juce::FontOptions (10.0f));
         g.drawText (getCategoryFor (d), width - 150, 0, 142, height,
                     juce::Justification::centredRight, true);
     }

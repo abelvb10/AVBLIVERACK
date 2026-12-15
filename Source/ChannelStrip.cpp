@@ -47,26 +47,48 @@ void MeterBar::setLevels (float peak0, float peak1, int channels)
 
 void MeterBar::paint (juce::Graphics& g)
 {
-    auto area = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    auto area = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (juce::Colour (0xff080d12));
     g.fillRoundedRectangle (area, 2.0f);
 
+    // Escala lateral en dB y barras LED verdes segmentadas.
+    auto barArea = area.withWidth (area.getWidth() * 0.58f);
+    auto scaleArea = area.withLeft (barArea.getRight() + 2.0f);
+    g.setColour (juce::Colour (0xff53616b).withAlpha (0.55f));
+    for (float db : { -60.0f, -30.0f, -18.0f, -12.0f, -6.0f, 0.0f })
+    {
+        const float norm = juce::jmap (db, -60.0f, 6.0f, 0.0f, 1.0f);
+        const float y = area.getBottom() - 2.0f - norm * (area.getHeight() - 4.0f);
+        g.drawHorizontalLine (juce::roundToInt (y), barArea.getX() + 1.0f, barArea.getRight() - 1.0f);
+        g.setColour (juce::Colour (0xff8c9aa5));
+        g.setFont (juce::FontOptions (7.5f));
+        g.drawText (juce::String ((int) db), scaleArea.getX(), juce::roundToInt (y) - 5,
+                    scaleArea.getWidth(), 10, juce::Justification::centredLeft);
+        g.setColour (juce::Colour (0xff53616b).withAlpha (0.55f));
+    }
+
     const float gap = 1.5f;
-    const float barW = (area.getWidth() - gap * (float) (numChannels + 1)) / (float) numChannels;
+    const float barW = (barArea.getWidth() - gap * (float) (numChannels + 1)) / (float) numChannels;
+    const int segments = juce::jmax (8, (int) (area.getHeight() / 5.0f));
+    const float segmentGap = 2.0f;
+    const float segmentHeight = juce::jmax (1.0f, (area.getHeight() - (segments - 1) * segmentGap) / segments);
 
     for (int c = 0; c < numChannels; ++c)
     {
-        const float x = area.getX() + gap + (float) c * (barW + gap);
-        const float h = shownLevel[c] * (area.getHeight() - 2.0f);
-        const auto bar = juce::Rectangle<float> (x, area.getBottom() - 1.0f - h, barW, h);
-
-        juce::ColourGradient grad (juce::Colour (0xffe0463c), 0.0f, area.getY(),
-                                   juce::Colour (0xff2bb35c), 0.0f, area.getBottom(), false);
-        grad.addColour (0.22, juce::Colour (0xffe0a030));
-        grad.addColour (0.40, juce::Colour (0xff6cc24a));
-        g.setGradientFill (grad);
-        g.fillRect (bar);
+        const float x = barArea.getX() + gap + (float) c * (barW + gap);
+        const int litSegments = juce::roundToInt (shownLevel[c] * segments);
+        for (int seg = 0; seg < litSegments; ++seg)
+        {
+            const float y = area.getBottom() - 2.0f - (float) (seg + 1) * (segmentHeight + segmentGap) + segmentGap;
+            g.setColour (seg > segments * 0.88f ? juce::Colour (0xffe4ad36)
+                         : seg > segments * 0.72f ? juce::Colour (0xff9edb38)
+                                                  : juce::Colour (0xff21d45a));
+            g.fillRect (juce::Rectangle<float> (x, y, barW, segmentHeight));
+        }
     }
+
+    g.setColour (juce::Colour (0xff43515d));
+    g.drawRoundedRectangle (area, 2.0f, 1.0f);
 }
 
 //==============================================================================
@@ -136,7 +158,7 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
 
     nameLabel.setEditable (false, true, false);
     nameLabel.setJustificationType (juce::Justification::centred);
-    nameLabel.setFont (juce::Font (juce::FontOptions (11.5f, juce::Font::bold)));
+    nameLabel.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
     nameLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     nameLabel.setColour (juce::Label::backgroundColourId, hl::colours::header);
     nameLabel.onTextChange = [this]
@@ -157,6 +179,16 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     inButton.onClick   = [this] { showInputMenu(); };
     outButton.onClick  = [this] { showOutputMenu(); };
     modeButton.onClick = [this] { toggleMode(); };
+
+    // Indicador PFL exclusivamente visual: no crea buses ni modifica el routing.
+    pflButton.setButtonText ("PFL");
+    pflButton.setClickingTogglesState (true);
+    pflButton.setColour (juce::TextButton::buttonColourId, hl::colours::stripAlt);
+    pflButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd49a32));
+    pflButton.setColour (juce::TextButton::textColourOffId, hl::colours::textDim);
+    pflButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    pflButton.setLookAndFeel (&smallButtons);
+    addAndMakeVisible (pflButton);
 
     muteButton.setButtonText ("MUTE");
     muteButton.setLookAndFeel (&smallButtons);
@@ -196,7 +228,7 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     }
 
     fader.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 17);
+    fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 44, 14);
     fader.setColour (juce::Slider::textBoxTextColourId, hl::colours::text);
     fader.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff151b22));
     fader.setColour (juce::Slider::textBoxOutlineColourId, hl::colours::outline);
@@ -217,7 +249,7 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     };
     addAndMakeVisible (fader);
     gainInKnob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    gainInKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 17);
+    gainInKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 44, 14);
     gainInKnob.setColour (juce::Slider::textBoxTextColourId, hl::colours::text);
     gainInKnob.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff151b22));
     gainInKnob.setColour (juce::Slider::textBoxOutlineColourId, hl::colours::outline);
@@ -234,12 +266,12 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
     addAndMakeVisible (gainInKnob);
     gainInLabel.setText ("GAIN IN", juce::dontSendNotification);
     gainInLabel.setJustificationType (juce::Justification::centred);
-    gainInLabel.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+    gainInLabel.setFont (juce::FontOptions (8.0f, juce::Font::bold));
     gainInLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
     addAndMakeVisible (gainInLabel);
     gainOutLabel.setText ("GAIN OUT", juce::dontSendNotification);
     gainOutLabel.setJustificationType (juce::Justification::centred);
-    gainOutLabel.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+    gainOutLabel.setFont (juce::FontOptions (8.0f, juce::Font::bold));
     gainOutLabel.setColour (juce::Label::textColourId, hl::colours::textDim);
     addAndMakeVisible (gainOutLabel);
     dbLabel.setJustificationType (juce::Justification::centred);
@@ -255,16 +287,25 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
 
 void ChannelStripComponent::paint (juce::Graphics& g)
 {
-    g.setColour (hl::colours::strip);
-    g.fillRect (getLocalBounds().reduced (1));
+    auto bounds = getLocalBounds().reduced (1);
+    g.setColour (juce::Colour (0xff111820));
+    g.fillRect (bounds);
 
-    g.setColour (hl::colours::outline);
-    g.drawRect (getLocalBounds().reduced (1), 1);
+    // Separadores verticales y cabecera de identificación por canal.
+    g.setColour (juce::Colour (0xff2b3a46));
+    g.drawRect (bounds, 1);
+    g.setColour (juce::Colour (0xff1a2631));
+    g.fillRect (bounds.removeFromTop (13));
 
-    // Numero de canal
-    g.setColour (hl::colours::textDim);
-    g.setFont (9.5f);
-    g.drawText (juce::String (index + 1), 4, 2, 30, 11, juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0xff9aaab6));
+    g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+    g.drawText (juce::String (index + 1).paddedLeft ('0', 2),
+                3, 1, juce::jmax (18, getWidth() - 6), 11,
+                juce::Justification::centred);
+
+    // Línea inferior de la cabecera.
+    g.setColour (juce::Colour (0xff354654));
+    g.drawHorizontalLine (13, 1.0f, (float) getWidth() - 1.0f);
 }
 
 void ChannelStripComponent::paintOverChildren (juce::Graphics& g)
@@ -286,26 +327,25 @@ void ChannelStripComponent::paintOverChildren (juce::Graphics& g)
 
 void ChannelStripComponent::resized()
 {
-    auto area = getLocalBounds().reduced (3, 3);
+    auto area = getLocalBounds().reduced (2, 2);
 
-    // Cabecera: identificacion y ganancia de entrada antes del rack.
-    area.removeFromTop (10); // numero de canal
-    nameLabel.setBounds (area.removeFromTop (18));
+    // Cabecera compacta con numero de canal y nombre editable.
+    area.removeFromTop (11);
+    nameLabel.setBounds (area.removeFromTop (19));
     area.removeFromTop (2);
-    inputMeter.setBounds (area.removeFromTop (30).reduced (2, 1));
-    gainInKnob.setBounds (area.removeFromTop (57).reduced (2, 0));
+
+    // Seccion de entrada: VU IN, ganancia y selector de entrada/modo.
+    inputMeter.setBounds (area.removeFromTop (juce::jmin (104, area.getHeight() / 5)).reduced (5, 1));
     gainInLabel.setBounds (area.removeFromTop (10));
-
-    area.removeFromTop (3);
-    inButton.setBounds (area.removeFromTop (17));
+    gainInKnob.setBounds (area.removeFromTop (47).reduced (1, 0));
+    inButton.setBounds (area.removeFromTop (18).reduced (1, 0));
     area.removeFromTop (2);
-    modeButton.setBounds (area.removeFromTop (17));
-    area.removeFromTop (4);
+    modeButton.setBounds (area.removeFromTop (18).reduced (1, 0));
+    area.removeFromTop (3);
 
-    // Reservar la zona inferior para la salida. Los slots ocupan el espacio
-    // intermedio disponible y se reparten para formar el rack vertical.
-    const int outputSectionHeight = 17 + 3 + 18 + 3 + 10 + 57 + 10 + 30 + 5;
-    auto outputArea = area.removeFromBottom (juce::jmin (area.getHeight(), outputSectionHeight));
+    // Reservar abajo la salida; el rack de inserciones ocupa todo el centro.
+    const int outputHeight = 18 + 3 + 98 + 3 + 10 + 47 + 3 + 19 + 2 + 17 + 3;
+    auto outputArea = area.removeFromBottom (juce::jmin (area.getHeight(), outputHeight));
     area.removeFromBottom (3);
 
     const int slotCount = hl::maxSlotsPerStrip;
@@ -316,22 +356,22 @@ void ChannelStripComponent::resized()
 
     for (auto& slot : slots)
     {
-        slot.setBounds (area.removeFromTop (slotHeight));
+        slot.setBounds (area.removeFromTop (slotHeight).reduced (0, 1));
         area.removeFromTop (slotGap);
     }
 
-    // Controles de ruteo y mute al pie del rack, antes del control de salida.
-    outputArea.removeFromTop (2);
-    outButton.setBounds (outputArea.removeFromTop (17));
+    // Seccion de salida: selector OUT, VU OUT, ganancia, MUTE y PFL visual.
+    outButton.setBounds (outputArea.removeFromTop (18).reduced (1, 0));
     outputArea.removeFromTop (3);
-    muteButton.setBounds (outputArea.removeFromTop (18));
-    outputArea.removeFromTop (3);
+    meter.setBounds (outputArea.removeFromTop (98).reduced (5, 1));
     gainOutLabel.setBounds (outputArea.removeFromTop (10));
-    fader.setBounds (outputArea.removeFromTop (57).reduced (2, 0));
-    dbLabel.setBounds (outputArea.removeFromTop (10));
-    meter.setBounds (outputArea.removeFromTop (30).reduced (2, 1));
+    fader.setBounds (outputArea.removeFromTop (47).reduced (1, 0));
+    outputArea.removeFromTop (3);
+    muteButton.setBounds (outputArea.removeFromTop (19).reduced (1, 0));
+    outputArea.removeFromTop (2);
+    pflButton.setBounds (outputArea.removeFromTop (17).reduced (1, 0));
 }
-
+ 
 void ChannelStripComponent::setSelected (bool shouldBeSelected)
 {
     if (selected != shouldBeSelected)

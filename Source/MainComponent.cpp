@@ -96,13 +96,34 @@ MainComponent::MainComponent()
     for (auto* b : { &overviewTab, &rackTab, &showTab, &patchTab, &setupTab })
         addAndMakeVisible (*b);
 
-    // --- Capas ---
-    layersTitle.setText ("CAPAS", juce::dontSendNotification);
+    // --- Navegacion lateral de OVERVIEW ---
+    modeTitle.setText ("MODE", juce::dontSendNotification);
+    modeTitle.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    modeTitle.setColour (juce::Label::textColourId, hl::colours::textDim);
+    modeTitle.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (modeTitle);
+
+    for (auto* b : { &racksButton, &duganButton })
+    {
+        b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff111820));
+        b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff087bc4));
+        b->setColour (juce::TextButton::textColourOffId, hl::colours::text);
+        b->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        addAndMakeVisible (*b);
+    }
+    racksButton.setClickingTogglesState (true);
+    racksButton.setToggleState (true, juce::dontSendNotification);
+    racksButton.setTooltip ("Vista de racks y canales");
+    racksButton.onClick = [this] { racksButton.setToggleState (true, juce::dontSendNotification); setPage (Page::overview); };
+    duganButton.setEnabled (false);
+    duganButton.setTooltip ("Automixer Dugan: función todavía no implementada");
+
+    layersTitle.setText ("LAYERS", juce::dontSendNotification);
     layersTitle.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
     layersTitle.setColour (juce::Label::textColourId, hl::colours::textDim);
     layersTitle.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (layersTitle);
-    addCustomLayerButton.setButtonText ("+ CUSTOM");
+    addCustomLayerButton.setButtonText ("CUSTOM");
     addCustomLayerButton.setColour (juce::TextButton::buttonColourId, hl::colours::header);
     addCustomLayerButton.setColour (juce::TextButton::textColourOffId, hl::colours::text);
     addCustomLayerButton.onClick = [this] { createCustomLayerDialog(); };
@@ -157,9 +178,9 @@ MainComponent::MainComponent()
 
     overviewTab.setToggleState (true, juce::dontSendNotification);
 
-    setSize (1360, 800);
+    setSize (1600, 900);
 
-    // Recuperar la ultima sesion si existe (si no, 32 canales vacios).
+    // Recuperar la ultima sesion si existe (si no, 64 canales vacios).
     if (autosaveFile.existsAsFile())
         loadSessionFrom (autosaveFile);
     else
@@ -189,65 +210,87 @@ MainComponent::~MainComponent()
 //==============================================================================
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (hl::colours::background);
+    g.fillAll (juce::Colour (0xff080c11));
 
-    // Cabecera
-    g.setColour (hl::colours::panel);
-    g.fillRect (0, 0, getWidth(), 54);
-    g.setColour (hl::colours::outline);
-    g.drawHorizontalLine (53, 0.0f, (float) getWidth());
+    if (page == Page::overview)
+    {
+        g.setColour (juce::Colour (0xff0d141c));
+        g.fillRect (0, 82, 106, getHeight() - 82);
+        g.fillRect (getWidth() - 166, 82, 166, getHeight() - 82);
+        g.setColour (juce::Colour (0xff283642));
+        g.drawVerticalLine (105, 82.0f, (float) getHeight());
+        g.drawVerticalLine (getWidth() - 167, 82.0f, (float) getHeight());
+    }
 
-    // Marca
-    g.setColour (hl::colours::accent);
+    // Cabecera de consola: negro azulado y separador fino.
+    g.setColour (juce::Colour (0xff111923));
+    g.fillRect (0, 0, getWidth(), 82);
+    g.setColour (juce::Colour (0xff344452));
+    g.drawHorizontalLine (81, 0.0f, (float) getWidth());
+
+    // Marca y linea de acento.
+    g.setColour (juce::Colour (0xff168dcc));
+    g.fillRect (0, 0, 4, 82);
     g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
-    g.drawText ("AVBLiveRack", getWidth() - 116, 1, 110, 13, juce::Justification::centredRight);
+    g.drawText ("AVBLiveRack", 54, 4, 150, 16, juce::Justification::centredLeft);
 }
 
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    auto header = r.removeFromTop (54);
+    auto header = r.removeFromTop (82);
 
     // Las cinco vistas quedan a la izquierda; el estado ocupa el centro y
     // el canal seleccionado permanece visible arriba a la derecha en todas ellas.
-    auto tabs = header.removeFromLeft (5 * 108).reduced (0, 9);
+    auto leftHeader = header.removeFromLeft (286);
+    auto previousArea = leftHeader.removeFromLeft (42).reduced (4, 17);
+    previousChannelButton.setBounds (previousArea);
+    leftHeader.removeFromLeft (6);
+
+    auto tabs = header.removeFromLeft (5 * 108).reduced (0, 15);
     overviewTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
     rackTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
     showTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
     patchTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
     setupTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
 
-    auto channelArea = header.removeFromRight (330).reduced (6, 2);
-    auto previousArea = channelArea.removeFromLeft (28).reduced (1, 7);
-    previousChannelButton.setBounds (previousArea);
-    channelArea.removeFromLeft (4);
+    auto channelArea = header.removeFromRight (330).reduced (6, 7);
     auto nextArea = channelArea.removeFromRight (28).reduced (1, 7);
     nextChannelButton.setBounds (nextArea);
     channelArea.removeFromRight (4);
     auto nameArea = channelArea;
-    headerName.setBounds (nameArea.removeFromTop (30));
-    headerInfo.setBounds (nameArea);
+    headerInfo.setBounds (nameArea.removeFromBottom (18));
+    headerName.setBounds (nameArea);
 
     statusLabel.setBounds (header.reduced (8, 12));
 
     const bool isOverview = (page == Page::overview);
-    auto left = isOverview ? r.removeFromLeft (112) : juce::Rectangle<int>();
-    auto right = isOverview ? r.removeFromRight (250) : juce::Rectangle<int>();
+    auto left = isOverview ? r.removeFromLeft (106) : juce::Rectangle<int>();
+    auto right = isOverview ? r.removeFromRight (166) : juce::Rectangle<int>();
 
-    layersTitle.setBounds (left.removeFromTop (28));
-    left.removeFromTop (2);
-
-    for (auto& b : layerButtons) b->setBounds (left.removeFromTop (40).reduced (6, 3));
-    for (size_t i = 0; i < customLayerButtons.size(); ++i)
+    if (isOverview)
     {
-        auto row = left.removeFromTop (40).reduced (3, 3);
-        auto controls = row.removeFromRight (48);
-        customLayerButtons[i]->setBounds (row);
-        customLayerUpButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
-        customLayerDownButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
-        customLayerDeleteButtons[i]->setBounds (controls.removeFromLeft (16).reduced (1));
+        left.reduce (0, 4);
+        right.reduce (0, 4);
+        modeTitle.setBounds (left.removeFromTop (26).reduced (5, 1));
+        racksButton.setBounds (left.removeFromTop (40).reduced (5, 2));
+        duganButton.setBounds (left.removeFromTop (40).reduced (5, 2));
+        left.removeFromTop (12);
+        layersTitle.setBounds (left.removeFromTop (25).reduced (5, 0));
+        addCustomLayerButton.setBounds (left.removeFromTop (38).reduced (5, 2));
+        left.removeFromTop (4);
+
+        for (auto& b : layerButtons) b->setBounds (left.removeFromTop (34).reduced (5, 2));
+        for (size_t i = 0; i < customLayerButtons.size(); ++i)
+        {
+            auto row = left.removeFromTop (34).reduced (3, 2);
+            auto controls = row.removeFromRight (42);
+            customLayerButtons[i]->setBounds (row);
+            customLayerUpButtons[i]->setBounds (controls.removeFromLeft (14).reduced (1));
+            customLayerDownButtons[i]->setBounds (controls.removeFromLeft (14).reduced (1));
+            customLayerDeleteButtons[i]->setBounds (controls.removeFromLeft (14).reduced (1));
+        }
     }
-    addCustomLayerButton.setBounds (left.removeFromTop (40).reduced (4, 3));
 
     libraryPanel.setBounds (right);
     mixView.setBounds (r);
@@ -284,6 +327,9 @@ void MainComponent::setPage (Page newPage)
 
     mixView.setVisible (page == Page::overview);
     libraryPanel.setVisible (page == Page::overview);
+    modeTitle.setVisible (page == Page::overview);
+    racksButton.setVisible (page == Page::overview);
+    duganButton.setVisible (page == Page::overview);
     layersTitle.setVisible (page == Page::overview);
     for (auto& b : layerButtons) b->setVisible (page == Page::overview);
     for (auto& b : customLayerButtons) b->setVisible (page == Page::overview);
@@ -422,13 +468,18 @@ void MainComponent::rebuildStripComponents()
 
 void MainComponent::layoutStrips()
 {
-    const int w = juce::jmax (40, mixView.getWidth() / juce::jmax (1, (int) stripComps.size()));
+    const int count = juce::jmax (1, (int) stripComps.size());
+    const int width = mixView.getWidth();
+    const int baseWidth = width / count;
     int x = 0;
 
-    for (auto& c : stripComps)
+    // Los bancos estándar muestran hasta 16 strips compactos, todos alineados.
+    for (int i = 0; i < (int) stripComps.size(); ++i)
     {
-        c->setBounds (x, 0, w, mixView.getHeight());
-        x += w;
+        const int nextX = (i == (int) stripComps.size() - 1)
+                        ? width : (i + 1) * baseWidth;
+        stripComps[(size_t) i]->setBounds (x, 0, juce::jmax (1, nextX - x), mixView.getHeight());
+        x = nextX;
     }
 }
 
@@ -846,7 +897,7 @@ void MainComponent::applySessionXml (const juce::XmlElement& root)
 
     restoreCustomLayersFromXml (root);
     auto* strips = root.getChildByName ("CANALES");
-    const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 32;
+    const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 64;
 
     engine.resetAll (n);  // ...y despues se destruyen los plugins
 

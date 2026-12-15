@@ -40,7 +40,7 @@ AudioEngine::AudioEngine()
         s = std::make_unique<Strip>();
 
     midi.ensureSize (2048);
-    resetAll (32);
+    resetAll (64);
 }
 
 AudioEngine::~AudioEngine()
