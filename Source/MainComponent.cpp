@@ -235,7 +235,6 @@ void MainComponent::resized()
     auto previousArea = leftHeader.removeFromLeft (42).reduced (4, 17);
     previousChannelButton.setBounds (previousArea);
     leftHeader.removeFromLeft (6);
-    headerName.setBounds (leftHeader.removeFromLeft (210).reduced (0, 12));
 
     auto tabs = header.removeFromLeft (5 * 108).reduced (0, 15);
     overviewTab.setBounds (tabs.removeFromLeft (108).reduced (2, 0));
