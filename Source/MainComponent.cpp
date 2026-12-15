@@ -659,9 +659,50 @@ void MainComponent::loadPluginInto (int stripIndex, const juce::PluginDescriptio
 
 void MainComponent::requestOpenEditor (int stripIndex, int slotIndex)
 {
+    if (! juce::isPositiveAndBelow (stripIndex, engine.getNumStrips()))
+        return;
+
+    auto& st = engine.getStrip (stripIndex);
+    if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
+        return;
+
+    auto* plugin = st.slots.getUnchecked (slotIndex)->plugin.get();
+    if (plugin == nullptr || ! plugin->hasEditor())
+        return;
+
+    // Si la ventana de este plugin ya existe, reutilizarla en lugar de crear
+    // un segundo editor para la misma instancia.
+    for (auto& window : windows)
+    {
+        if (window != nullptr && window->plugin == plugin)
+        {
+            window->setVisible (true);
+            window->toFront (true);
+            return;
+        }
+    }
+
+    auto* editor = plugin->createEditorIfNeeded();
+    if (editor == nullptr)
+        return;
+
     selectStrip (stripIndex);
-    setPage (Page::rack);
-    showRackPlugin (slotIndex);
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    auto window = std::make_unique<PluginWindow> (
+        plugin->getName(), *plugin, editor,
+        [safe, plugin]
+        {
+            if (safe != nullptr)
+                safe->closeWindowLater (plugin);
+        });
+
+    // Las ventanas flotantes pueden ampliarse independientemente del espacio
+    // reservado al editor dentro de la pestaña RACK.
+    window->setResizable (true, true);
+    window->setVisible (true);
+    window->toFront (true);
+    windows.push_back (std::move (window));
 }
 
 void MainComponent::requestRemovePlugin (int stripIndex, int slotIndex)
