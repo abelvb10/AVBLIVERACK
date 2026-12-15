@@ -179,7 +179,7 @@ MainComponent::MainComponent()
 
     setSize (1600, 900);
 
-    // Recuperar la ultima sesion si existe (si no, 32 canales vacios).
+    // Recuperar la ultima sesion si existe (si no, 64 canales vacios).
     if (autosaveFile.existsAsFile())
         loadSessionFrom (autosaveFile);
     else
@@ -896,7 +896,7 @@ void MainComponent::applySessionXml (const juce::XmlElement& root)
 
     restoreCustomLayersFromXml (root);
     auto* strips = root.getChildByName ("CANALES");
-    const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 32;
+    const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 64;
 
     engine.resetAll (n);  // ...y despues se destruyen los plugins
 
