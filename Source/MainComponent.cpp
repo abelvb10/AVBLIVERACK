@@ -422,7 +422,14 @@ void MainComponent::rebuildStripComponents()
 
 void MainComponent::layoutStrips()
 {
-    const int w = juce::jmax (40, mixView.getWidth() / juce::jmax (1, (int) stripComps.size()));
+    // Las capas CUSTOM conservan siempre una rejilla de 16 posiciones.
+    // Los canales asignados ocupan las primeras posiciones y el espacio
+    // restante queda vacio, sin ensanchar los strips existentes.
+    const int columns = (currentCustomLayer >= 0 && currentCustomLayer < (int) customLayers.size())
+        ? hl::stripsPerLayer
+        : juce::jmax (1, (int) stripComps.size());
+
+    const int w = mixView.getWidth() / columns;
     int x = 0;
 
     for (auto& c : stripComps)
