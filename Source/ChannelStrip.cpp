@@ -51,34 +51,39 @@ void MeterBar::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff080d12));
     g.fillRoundedRectangle (area, 2.0f);
 
-    // Marcas de referencia y escala segmentada estilo consola digital: -18, -12, -6 y 0 dB.
-    g.setColour (juce::Colour (0xff53616b).withAlpha (0.62f));
-    for (float db : { -18.0f, -12.0f, -6.0f, 0.0f })
+    // Escala lateral en dB y barras LED verdes segmentadas.
+    auto barArea = area.withWidth (area.getWidth() * 0.58f);
+    auto scaleArea = area.withLeft (barArea.getRight() + 2.0f);
+    g.setColour (juce::Colour (0xff53616b).withAlpha (0.55f));
+    for (float db : { -60.0f, -30.0f, -18.0f, -12.0f, -6.0f, 0.0f })
     {
         const float norm = juce::jmap (db, -60.0f, 6.0f, 0.0f, 1.0f);
-        const float y = area.getBottom() - 1.0f - norm * (area.getHeight() - 2.0f);
-        g.drawHorizontalLine (juce::roundToInt (y), area.getX() + 1.0f, area.getRight() - 1.0f);
+        const float y = area.getBottom() - 2.0f - norm * (area.getHeight() - 4.0f);
+        g.drawHorizontalLine (juce::roundToInt (y), barArea.getX() + 1.0f, barArea.getRight() - 1.0f);
+        g.setColour (juce::Colour (0xff8c9aa5));
+        g.setFont (juce::FontOptions (7.5f));
+        g.drawText (juce::String ((int) db), scaleArea.getX(), juce::roundToInt (y) - 5,
+                    scaleArea.getWidth(), 10, juce::Justification::centredLeft);
+        g.setColour (juce::Colour (0xff53616b).withAlpha (0.55f));
     }
 
     const float gap = 1.5f;
-    const float barW = (area.getWidth() - gap * (float) (numChannels + 1)) / (float) numChannels;
+    const float barW = (barArea.getWidth() - gap * (float) (numChannels + 1)) / (float) numChannels;
+    const int segments = juce::jmax (8, (int) (area.getHeight() / 5.0f));
+    const float segmentGap = 2.0f;
+    const float segmentHeight = juce::jmax (1.0f, (area.getHeight() - (segments - 1) * segmentGap) / segments);
 
     for (int c = 0; c < numChannels; ++c)
     {
-        const float x = area.getX() + gap + (float) c * (barW + gap);
-        const float h = shownLevel[c] * (area.getHeight() - 4.0f);
-        const int segments = juce::jmax (8, (int) (area.getHeight() / 5.0f));
-        const float segmentGap = 2.0f;
-        const float segmentHeight = juce::jmax (1.0f, (area.getHeight() - (segments - 1) * segmentGap) / segments);
+        const float x = barArea.getX() + gap + (float) c * (barW + gap);
         const int litSegments = juce::roundToInt (shownLevel[c] * segments);
         for (int seg = 0; seg < litSegments; ++seg)
         {
             const float y = area.getBottom() - 2.0f - (float) (seg + 1) * (segmentHeight + segmentGap) + segmentGap;
-            const auto bar = juce::Rectangle<float> (x, y, barW, segmentHeight);
             g.setColour (seg > segments * 0.88f ? juce::Colour (0xffe4ad36)
                          : seg > segments * 0.72f ? juce::Colour (0xff9edb38)
                                                   : juce::Colour (0xff21d45a));
-            g.fillRect (bar);
+            g.fillRect (juce::Rectangle<float> (x, y, barW, segmentHeight));
         }
     }
 
@@ -284,13 +289,13 @@ ChannelStripComponent::ChannelStripComponent (AudioEngine& e, StripOwner& o, int
 void ChannelStripComponent::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().reduced (1);
-    g.setColour (juce::Colour (0xff202a34));
+    g.setColour (juce::Colour (0xff111820));
     g.fillRect (bounds);
 
     // Separadores verticales y cabecera de identificación por canal.
-    g.setColour (juce::Colour (0xff354451));
+    g.setColour (juce::Colour (0xff2b3a46));
     g.drawRect (bounds, 1);
-    g.setColour (juce::Colour (0xff293744));
+    g.setColour (juce::Colour (0xff1a2631));
     g.fillRect (bounds.removeFromTop (13));
 
     g.setColour (juce::Colour (0xff9aaab6));
@@ -300,7 +305,7 @@ void ChannelStripComponent::paint (juce::Graphics& g)
                 juce::Justification::centred);
 
     // Línea inferior de la cabecera.
-    g.setColour (juce::Colour (0xff40515e));
+    g.setColour (juce::Colour (0xff354654));
     g.drawHorizontalLine (13, 1.0f, (float) getWidth() - 1.0f);
 }
 
