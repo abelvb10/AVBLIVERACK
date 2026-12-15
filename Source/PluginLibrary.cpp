@@ -694,12 +694,14 @@ void PluginLibraryPanel::paintListBoxItem (int row, juce::Graphics& g, int width
 
     const auto& d = shown[(size_t) item.pluginIndex];
     g.setColour (hl::colours::text);
-    g.setFont (13.0f);
-    g.drawText (d.name, 20, 0, width - 155, height, juce::Justification::centredLeft, true);
-    if (groupByManufacturer)
+    g.setFont (juce::FontOptions (11.0f));
+    const bool showCategory = groupByManufacturer && width >= 220;
+    g.drawText (d.name, 20, 0, width - (showCategory ? 155 : 26), height,
+                juce::Justification::centredLeft, true);
+    if (showCategory)
     {
         g.setColour (hl::colours::textDim);
-        g.setFont (11.5f);
+        g.setFont (juce::FontOptions (10.0f));
         g.drawText (getCategoryFor (d), width - 150, 0, 142, height,
                     juce::Justification::centredRight, true);
     }
