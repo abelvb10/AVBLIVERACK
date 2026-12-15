@@ -177,7 +177,7 @@ MainComponent::MainComponent()
 
     overviewTab.setToggleState (true, juce::dontSendNotification);
 
-    setSize (1360, 800);
+    setSize (1600, 900);
 
     // Recuperar la ultima sesion si existe (si no, 32 canales vacios).
     if (autosaveFile.existsAsFile())
@@ -210,6 +210,16 @@ MainComponent::~MainComponent()
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff080c11));
+
+    if (page == Page::overview)
+    {
+        g.setColour (juce::Colour (0xff0d141c));
+        g.fillRect (0, 82, 106, getHeight() - 82);
+        g.fillRect (getWidth() - 166, 82, 166, getHeight() - 82);
+        g.setColour (juce::Colour (0xff283642));
+        g.drawVerticalLine (105, 82.0f, (float) getHeight());
+        g.drawVerticalLine (getWidth() - 167, 82.0f, (float) getHeight());
+    }
 
     // Cabecera de consola: negro azulado y separador fino.
     g.setColour (juce::Colour (0xff111923));
