@@ -99,8 +99,9 @@ private:
     juce::TextButton previousChannelButton { "◀" }, nextChannelButton { "▶" };
     juce::TextButton overviewTab, rackTab, showTab, patchTab, setupTab;
 
-    // Capas (bancos de 16 canales)
-    juce::Label layersTitle;
+    // Navegacion lateral de la vista OVERVIEW
+    juce::Label modeTitle, layersTitle;
+    juce::TextButton racksButton { "RACKS" }, duganButton { "DUGAN" };
     std::vector<std::unique_ptr<juce::TextButton>> layerButtons;
     struct CustomLayer { juce::String name; std::vector<int> channels; };
     std::vector<CustomLayer> customLayers;
