@@ -435,7 +435,6 @@ PluginLibraryPanel::PluginLibraryPanel (PluginLibrary& lib,
     searchBox.setColour (juce::TextEditor::focusedOutlineColourId, hl::colours::accent);
     searchBox.setColour (juce::TextEditor::highlightColourId, hl::colours::accentDim);
     searchBox.setColour (juce::TextEditor::highlightedTextColourId, juce::Colours::white);
-    searchBox.setColour (juce::TextEditor::caretColourId, juce::Colours::white);
     searchBox.addListener (this);
     searchBox.addKeyListener (this);
     addAndMakeVisible (searchBox);
