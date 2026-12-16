@@ -4,8 +4,10 @@
 #include "ChannelStrip.h"
 #include "PluginLibrary.h"
 #include "PluginWindow.h"
+#include "RackGainPanel.h"
 #include "RoutingMatrix.h"
 #include "SetupPanel.h"
+#include <array>
 #include <deque>
 #include <memory>
 #include <vector>
@@ -83,6 +85,9 @@ private:
     void updateSetupInfo();
     void rebuildRackView();
     void showRackPlugin (int slotIndex);
+    void releaseRackEditor();
+    void layoutRackEditor();
+    bool hasFloatingWindow (juce::AudioPluginInstance* plugin) const;
     void refreshSessionHistory();
     void addSessionToHistory (const juce::File& file);
 
@@ -116,6 +121,14 @@ private:
     std::vector<std::unique_ptr<juce::TextButton>> rackPluginButtons;
     std::unique_ptr<juce::AudioProcessorEditor> rackEditor;
     juce::AudioPluginInstance* rackEditorPlugin = nullptr;
+    int rackEditorSlot = -1;
+    int rackEditorNativeW = 0, rackEditorNativeH = 0;
+    std::array<int, hl::maxStrips> rackLastSlot {};       // ultimo plugin visto en cada canal
+    juce::Viewport rackViewport;                          // si el plugin es mayor que el hueco, se desplaza
+    juce::Component rackEditorHolder;
+    juce::TextButton rackDetachButton;
+    RackGainPanel rackInPanel  { engine, RackGainPanel::Kind::input };
+    RackGainPanel rackOutPanel { engine, RackGainPanel::Kind::output };
     juce::StringArray sessionHistory;
     std::vector<std::unique_ptr<ChannelStripComponent>> stripComps;
     PluginLibraryPanel libraryPanel;
