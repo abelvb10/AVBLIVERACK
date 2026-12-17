@@ -9,6 +9,7 @@
 #include "SetupPanel.h"
 #include <array>
 #include <deque>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -86,7 +87,12 @@ private:
     void rebuildRackView();
     void showRackPlugin (int slotIndex);
     void releaseRackEditor();
+    void layoutRackAll();
     void layoutRackEditor();
+    bool fitRackLayoutFor (int pluginWidth, int pluginHeight);
+    void showRackTooBig (const juce::String& pluginName, int w, int h);
+    void setRackNotice (const juce::String& text);
+    void clearRackNotice();
     bool hasFloatingWindow (juce::AudioPluginInstance* plugin) const;
     void refreshSessionHistory();
     void addSessionToHistory (const juce::File& file);
@@ -124,8 +130,22 @@ private:
     int rackEditorSlot = -1;
     int rackEditorNativeW = 0, rackEditorNativeH = 0;
     std::array<int, hl::maxStrips> rackLastSlot {};       // ultimo plugin visto en cada canal
-    juce::Viewport rackViewport;                          // si el plugin es mayor que el hueco, se desplaza
+    // El editor de un plugin es una ventana nativa que JUCE no puede recortar: por eso NUNCA se deja
+    // que se salga de su hueco. Si no cabe, se pasa al diseno compacto y, si aun asi no cabe, se avisa.
+    struct RackAreas
+    {
+        juce::Rectangle<int> title, detach, list, inPanel, outPanel, editor;
+    };
+
+    struct RackKnownSize { int w = 0, h = 0; bool resizable = false; };
+
+    RackAreas computeRackAreas (bool compact) const;
+
+    bool rackCompact = false;
+    int rackTooBigSlot = -1, rackTooBigW = 0, rackTooBigH = 0;     // plugin que no cupo (se reintenta si se agranda la ventana)
+    std::map<juce::AudioPluginInstance*, RackKnownSize> rackKnownSize;
     juce::Component rackEditorHolder;
+    juce::Label rackNotice;
     juce::TextButton rackDetachButton;
     RackGainPanel rackInPanel  { engine, RackGainPanel::Kind::input };
     RackGainPanel rackOutPanel { engine, RackGainPanel::Kind::output };

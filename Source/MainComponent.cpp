@@ -126,12 +126,15 @@ MainComponent::MainComponent()
     rackChainTitle.setJustificationType (juce::Justification::topLeft);
     rackView.addAndMakeVisible (rackChainTitle);
 
-    rackViewport.setViewedComponent (&rackEditorHolder, false);
-    rackViewport.setScrollBarsShown (true, true);
-    rackViewport.setColour (juce::ScrollBar::thumbColourId, hl::colours::accent);
-    rackView.addAndMakeVisible (rackViewport);
+    rackView.addAndMakeVisible (rackEditorHolder);
     rackView.addAndMakeVisible (rackInPanel);
     rackView.addAndMakeVisible (rackOutPanel);
+
+    rackNotice.setJustificationType (juce::Justification::centred);
+    rackNotice.setFont (juce::FontOptions (16.0f));
+    rackNotice.setColour (juce::Label::textColourId, hl::colours::textDim);
+    rackNotice.setVisible (false);
+    rackView.addAndMakeVisible (rackNotice);
 
     rackDetachButton.setButtonText ("VENTANA");
     rackDetachButton.setTooltip (hl::T ("Abre este plugin en una ventana flotante (por ejemplo, para llevarla a una segunda pantalla)"));
@@ -139,15 +142,18 @@ MainComponent::MainComponent()
     rackDetachButton.setColour (juce::TextButton::textColourOffId, hl::colours::text);
     rackDetachButton.onClick = [this]
     {
-        if (rackEditorPlugin == nullptr || rackEditorSlot < 0)
+        auto& st = engine.getStrip (selectedStrip);
+        const int slot = rackLastSlot[(size_t) selectedStrip];
+
+        if (! juce::isPositiveAndBelow (slot, st.slots.size()))
             return;
 
-        const int slot = rackEditorSlot;
-        const int strip = selectedStrip;
+        const auto name = st.slots.getUnchecked (slot)->name;
+        rackTooBigSlot = -1;
         releaseRackEditor();                      // un plugin solo puede tener una interfaz a la vez
-        requestOpenEditor (strip, slot);
-        rackChainTitle.setText (hl::T ("Plugin abierto en ventana flotante. Ciérrala para verlo aquí otra vez."),
-                                juce::dontSendNotification);
+        requestOpenEditor (selectedStrip, slot);
+        setRackNotice (hl::T ("«") + name + hl::T ("» está abierto en una ventana flotante.\n\nCiérrala, o elígelo en la lista, para verlo aquí otra vez."));
+        layoutRackAll();
     };
     rackView.addAndMakeVisible (rackDetachButton);
 
@@ -284,32 +290,7 @@ void MainComponent::resized()
     routingPanel.setBounds (r);
     setupPanel.setBounds (r);
 
-    // RACK: [ENTRADA] [lista de plugins] [interfaz del plugin] [SALIDA]
-    {
-        auto rr = rackView.getLocalBounds().reduced (8, 6);
-        rackTitle.setBounds (rr.removeFromTop (30).withTrimmedRight (110));
-        rackDetachButton.setBounds (rackView.getWidth() - 8 - 104, 10, 104, 26);
-        rr.removeFromTop (4);
-
-        rackInPanel.setBounds (rr.removeFromLeft (150));
-        rr.removeFromLeft (8);
-        rackOutPanel.setBounds (rr.removeFromRight (150));
-        rr.removeFromRight (8);
-
-        auto list = rr.removeFromLeft (214);
-        rr.removeFromLeft (8);
-        rackChainTitle.setBounds (list.removeFromTop (44));
-        list.removeFromTop (4);
-
-        for (auto& b : rackPluginButtons)
-        {
-            b->setBounds (list.removeFromTop (34));
-            list.removeFromTop (4);
-        }
-
-        rackViewport.setBounds (rr);
-        layoutRackEditor();
-    }
+    layoutRackAll();
 
     showTitle.setBounds (r.getX() + 24, r.getY() + 22, r.getWidth() - 48, 36);
     showNewButton.setBounds (r.getX() + 24, r.getY() + 82, 150, 36);
@@ -341,7 +322,10 @@ void MainComponent::setPage (Page newPage)
     setupPanel.setVisible (page == Page::setup);
 
     if (page == Page::rack)
+    {
+        resized();              // el panel RACK debe tener su tamano definitivo antes de decidir si el plugin cabe
         rebuildRackView();
+    }
 
     overviewTab.setToggleState (page == Page::overview, juce::dontSendNotification);
     rackTab.setToggleState (page == Page::rack, juce::dontSendNotification);
@@ -782,6 +766,8 @@ void MainComponent::requestRemovePlugin (int stripIndex, int slotIndex)
     if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
         return;
 
+    rackKnownSize.erase (st.slots.getUnchecked (slotIndex)->plugin.get());
+
     if (rackEditorPlugin == st.slots.getUnchecked (slotIndex)->plugin.get())
         releaseRackEditor();
 
@@ -954,6 +940,7 @@ void MainComponent::applySessionXml (const juce::XmlElement& root)
 {
     pending.clear();
     failedPlugins.clear();
+    rackKnownSize.clear();
     releaseRackEditor();
     windows.clear();      // primero se cierran los editores...
 
@@ -1107,12 +1094,168 @@ void MainComponent::releaseRackEditor()
     rackEditorPlugin = nullptr;
     rackEditorSlot = -1;
     rackEditorNativeW = rackEditorNativeH = 0;
-    rackEditorHolder.setSize (1, 1);
+}
+
+void MainComponent::setRackNotice (const juce::String& text)
+{
+    rackNotice.setText (text, juce::dontSendNotification);
+    rackNotice.setVisible (true);
+}
+
+void MainComponent::clearRackNotice()
+{
+    rackNotice.setVisible (false);
+}
+
+MainComponent::RackAreas MainComponent::computeRackAreas (bool compact) const
+{
+    RackAreas a;
+    auto rr = rackView.getLocalBounds().reduced (compact ? 4 : 6, compact ? 2 : 4);
+
+    auto top = rr.removeFromTop (compact ? 28 : 30);
+    a.detach = top.removeFromRight (104);
+    top.removeFromRight (6);
+    rr.removeFromTop (compact ? 2 : 4);
+
+    const int panelW = compact ? 132 : 150;
+    a.inPanel = rr.removeFromLeft (panelW);
+    rr.removeFromLeft (compact ? 4 : 6);
+    a.outPanel = rr.removeFromRight (panelW);
+    rr.removeFromRight (compact ? 4 : 6);
+
+    if (compact)
+    {
+        // Compacto: los plugins pasan a una fila de botones arriba, en la misma fila que el titulo.
+        a.title = top.removeFromLeft (juce::jmin (230, top.getWidth() / 3));
+        top.removeFromLeft (6);
+        a.list = top;
+    }
+    else
+    {
+        a.title = top;
+        a.list = rr.removeFromLeft (214);
+        rr.removeFromLeft (8);
+    }
+
+    a.editor = rr;
+    return a;
+}
+
+bool MainComponent::fitRackLayoutFor (int w, int h)
+{
+    const auto normal = computeRackAreas (false).editor;
+
+    if (w <= normal.getWidth() && h <= normal.getHeight())
+    {
+        rackCompact = false;
+        return true;
+    }
+
+    const auto compact = computeRackAreas (true).editor;
+
+    if (w <= compact.getWidth() && h <= compact.getHeight())
+    {
+        rackCompact = true;
+        return true;
+    }
+
+    return false;
+}
+
+void MainComponent::showRackTooBig (const juce::String& pluginName, int w, int h)
+{
+    releaseRackEditor();
+    rackCompact = false;
+    rackTooBigSlot = rackLastSlot[(size_t) selectedStrip];
+    rackTooBigW = w;
+    rackTooBigH = h;
+    const auto area = computeRackAreas (true).editor;
+
+    setRackNotice (hl::T ("«") + pluginName + hl::T ("» tiene una interfaz de ") + juce::String (w) + " x " + juce::String (h)
+                   + hl::T (" píxeles y en esta ventana solo hay sitio para ") + juce::String (area.getWidth()) + " x "
+                   + juce::String (area.getHeight()) + ".\n\n"
+                   + hl::T ("Pulsa VENTANA para abrirlo aparte (la ventana se puede llevar a otra pantalla),\no agranda esta ventana."));
+}
+
+void MainComponent::layoutRackAll()
+{
+    if (rackView.getWidth() <= 0 || rackView.getHeight() <= 0)
+        return;
+
+    // Si un plugin no cupo antes y ahora si (se ha agrandado la ventana), se muestra solo.
+    if (rackEditor == nullptr && rackTooBigSlot >= 0 && page == Page::rack && fitRackLayoutFor (rackTooBigW, rackTooBigH))
+    {
+        const int slot = rackTooBigSlot;
+        rackTooBigSlot = -1;
+        showRackPlugin (slot);
+        return;
+    }
+
+    // Si hay un editor de tamano fijo y ya no cabe (se ha reducido la ventana), se retira con un aviso.
+    if (rackEditor != nullptr && rackEditorPlugin != nullptr && ! rackEditor->isResizable()
+         && ! fitRackLayoutFor (rackEditorNativeW, rackEditorNativeH))
+        showRackTooBig (rackEditorPlugin->getName(), rackEditorNativeW, rackEditorNativeH);
+
+    const auto a = computeRackAreas (rackCompact);
+
+    rackTitle.setBounds (a.title);
+    rackDetachButton.setBounds (a.detach);
+    rackInPanel.setBounds (a.inPanel);
+    rackOutPanel.setBounds (a.outPanel);
+
+    auto list = a.list;
+
+    if (rackCompact)
+    {
+        rackChainTitle.setVisible (false);
+        const int n = (int) rackPluginButtons.size();
+        const int w = n > 0 ? juce::jlimit (60, 170, list.getWidth() / n - 4) : 0;
+
+        for (auto& b : rackPluginButtons)
+        {
+            b->setBounds (list.removeFromLeft (w));
+            list.removeFromLeft (4);
+        }
+    }
+    else
+    {
+        rackChainTitle.setVisible (true);
+        rackChainTitle.setBounds (list.removeFromTop (44));
+        list.removeFromTop (4);
+
+        for (auto& b : rackPluginButtons)
+        {
+            b->setBounds (list.removeFromTop (34));
+            list.removeFromTop (4);
+        }
+    }
+
+    rackEditorHolder.setBounds (a.editor);
+    rackNotice.setBounds (a.editor.reduced (40));
+    layoutRackEditor();
+}
+
+void MainComponent::layoutRackEditor()
+{
+    if (rackEditor == nullptr)
+        return;
+
+    const int w = rackEditorHolder.getWidth();
+    const int h = rackEditorHolder.getHeight();
+
+    if (rackEditor->isResizable())
+        rackEditor->setBounds (0, 0, w, h);                                   // se adapta al hueco
+    else
+        rackEditor->setBounds ((w - rackEditorNativeW) / 2, (h - rackEditorNativeH) / 2,
+                               rackEditorNativeW, rackEditorNativeH);        // tamano real, centrado
 }
 
 void MainComponent::rebuildRackView()
 {
     releaseRackEditor();
+    rackCompact = false;
+    rackTooBigSlot = -1;
+    clearRackNotice();
 
     for (auto& b : rackPluginButtons)
         rackView.removeChildComponent (b.get());
@@ -1138,11 +1281,16 @@ void MainComponent::rebuildRackView()
     }
 
     if (st.slots.isEmpty())
+    {
         rackChainTitle.setText (hl::T ("SIN PLUGINS EN ESTE CANAL"), juce::dontSendNotification);
+        setRackNotice (hl::T ("Este canal no tiene plugins.\n\nAñádelos desde OVERVIEW (clic en una casilla vacía o arrastrando desde la biblioteca)."));
+    }
     else
+    {
         rackChainTitle.setText (hl::T ("CADENA DEL CANAL"), juce::dontSendNotification);
+    }
 
-    resized();
+    layoutRackAll();
 
     // Muestra directamente el ultimo plugin que se vio en este canal (o el primero),
     // salvo que ya este abierto en una ventana flotante.
@@ -1166,6 +1314,9 @@ void MainComponent::showRackPlugin (int slotIndex)
     // Un plugin solo puede tener UNA interfaz a la vez: si esta en una ventana flotante, se cierra.
     closeWindowNow (plugin);
     releaseRackEditor();
+    rackCompact = false;
+    rackTooBigSlot = -1;
+    clearRackNotice();
 
     rackLastSlot[(size_t) selectedStrip] = slotIndex;
 
@@ -1174,59 +1325,48 @@ void MainComponent::showRackPlugin (int slotIndex)
 
     if (! plugin->hasEditor())
     {
-        rackChainTitle.setText (plugin->getName() + hl::T (" · sin interfaz gráfica"), juce::dontSendNotification);
+        setRackNotice (plugin->getName() + hl::T (" no tiene interfaz gráfica."));
+        layoutRackAll();
+        return;
+    }
+
+    // Si ya se sabe de otras veces que no cabe, ni siquiera se crea su interfaz.
+    const auto known = rackKnownSize.find (plugin);
+
+    if (known != rackKnownSize.end() && ! known->second.resizable && ! fitRackLayoutFor (known->second.w, known->second.h))
+    {
+        showRackTooBig (plugin->getName(), known->second.w, known->second.h);
+        layoutRackAll();
         return;
     }
 
     auto* editor = plugin->createEditorIfNeeded();
+
     if (editor == nullptr)
     {
-        rackChainTitle.setText (hl::T ("No se pudo crear la interfaz de ") + plugin->getName(), juce::dontSendNotification);
+        setRackNotice (hl::T ("No se pudo crear la interfaz de ") + plugin->getName());
+        layoutRackAll();
         return;
     }
 
     rackEditor.reset (editor);
     rackEditorPlugin = plugin;
     rackEditorSlot = slotIndex;
-
-    // Se respeta el tamaño real que pide el plugin; si no cabe, aparecen barras de desplazamiento.
     rackEditorNativeW = juce::jmax (1, rackEditor->getWidth());
     rackEditorNativeH = juce::jmax (1, rackEditor->getHeight());
+    rackKnownSize[plugin] = { rackEditorNativeW, rackEditorNativeH, rackEditor->isResizable() };
+
+    if (! rackEditor->isResizable() && ! fitRackLayoutFor (rackEditorNativeW, rackEditorNativeH))
+    {
+        const auto name = plugin->getName();
+        const int w = rackEditorNativeW, h = rackEditorNativeH;
+        showRackTooBig (name, w, h);                // libera el editor y avisa
+        layoutRackAll();
+        return;
+    }
+
     rackEditorHolder.addAndMakeVisible (*rackEditor);
-
-    layoutRackEditor();
-}
-
-void MainComponent::layoutRackEditor()
-{
-    const int availW = juce::jmax (100, rackViewport.getMaximumVisibleWidth());
-    const int availH = juce::jmax (100, rackViewport.getMaximumVisibleHeight());
-
-    if (rackEditor == nullptr)
-    {
-        rackEditorHolder.setSize (availW, availH);
-        return;
-    }
-
-    if (rackEditor->isResizable())
-    {
-        // El plugin admite cambiar de tamaño: se adapta al hueco.
-        rackEditorHolder.setSize (availW, availH);
-        rackEditor->setBounds (0, 0, availW, availH);
-        rackChainTitle.setText (hl::T ("ACTIVO: ") + rackEditorPlugin->getName(), juce::dontSendNotification);
-        return;
-    }
-
-    // Tamaño fijo: se centra si cabe; si no, el contenedor crece y se desplaza.
-    const int w = juce::jmax (availW, rackEditorNativeW);
-    const int h = juce::jmax (availH, rackEditorNativeH);
-    rackEditorHolder.setSize (w, h);
-    rackEditor->setBounds ((w - rackEditorNativeW) / 2, (h - rackEditorNativeH) / 2, rackEditorNativeW, rackEditorNativeH);
-
-    const bool tooBig = rackEditorNativeW > availW || rackEditorNativeH > availH;
-    rackChainTitle.setText (tooBig ? hl::T ("Interfaz mayor que el hueco: usa las barras de desplazamiento o pulsa VENTANA")
-                                   : hl::T ("ACTIVO: ") + rackEditorPlugin->getName(),
-                            juce::dontSendNotification);
+    layoutRackAll();
 }
 
 void MainComponent::addSessionToHistory (const juce::File& file)
