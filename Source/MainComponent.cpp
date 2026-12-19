@@ -1088,7 +1088,10 @@ bool MainComponent::hasFloatingWindow (juce::AudioPluginInstance* plugin) const
 void MainComponent::releaseRackEditor()
 {
     if (rackEditor != nullptr)
+    {
+        rackEditor->removeComponentListener (this);
         rackEditorHolder.removeChildComponent (rackEditor.get());
+    }
 
     rackEditor.reset();
     rackEditorPlugin = nullptr;
@@ -1192,7 +1195,7 @@ void MainComponent::layoutRackAll()
     }
 
     // Si hay un editor de tamano fijo y ya no cabe (se ha reducido la ventana), se retira con un aviso.
-    if (rackEditor != nullptr && rackEditorPlugin != nullptr && ! rackEditor->isResizable()
+    if (rackEditor != nullptr && rackEditorPlugin != nullptr
          && ! fitRackLayoutFor (rackEditorNativeW, rackEditorNativeH))
         showRackTooBig (rackEditorPlugin->getName(), rackEditorNativeW, rackEditorNativeH);
 
@@ -1240,14 +1243,32 @@ void MainComponent::layoutRackEditor()
     if (rackEditor == nullptr)
         return;
 
+    // Nunca se le pide un tamano al plugin: muchos imponen un minimo o una proporcion propios
+    // y acaban mas grandes que lo pedido (y se salen del hueco). Se usa el tamano con el que se abrio.
     const int w = rackEditorHolder.getWidth();
     const int h = rackEditorHolder.getHeight();
+    rackEditor->setBounds (juce::jmax (0, (w - rackEditorNativeW) / 2), juce::jmax (0, (h - rackEditorNativeH) / 2),
+                           rackEditorNativeW, rackEditorNativeH);
+}
 
-    if (rackEditor->isResizable())
-        rackEditor->setBounds (0, 0, w, h);                                   // se adapta al hueco
-    else
-        rackEditor->setBounds ((w - rackEditorNativeW) / 2, (h - rackEditorNativeH) / 2,
-                               rackEditorNativeW, rackEditorNativeH);        // tamano real, centrado
+void MainComponent::componentMovedOrResized (juce::Component& component, bool, bool wasResized)
+{
+    // El plugin ha cambiado de tamano por su cuenta (p. ej. el usuario tira de su esquina).
+    if (! wasResized || rackEditor == nullptr || &component != rackEditor.get() || rackEditorPlugin == nullptr)
+        return;
+
+    const int w = component.getWidth(), h = component.getHeight();
+
+    if (w == rackEditorNativeW && h == rackEditorNativeH)
+        return;
+
+    rackEditorNativeW = juce::jmax (1, w);
+    rackEditorNativeH = juce::jmax (1, h);
+    rackKnownSize[rackEditorPlugin] = { rackEditorNativeW, rackEditorNativeH, rackEditor->isResizable() };
+
+    // No se re-maqueta aqui dentro: el editor podria destruirse en mitad de su propio aviso.
+    juce::Component::SafePointer<MainComponent> safe (this);
+    juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->layoutRackAll(); });
 }
 
 void MainComponent::rebuildRackView()
@@ -1333,7 +1354,7 @@ void MainComponent::showRackPlugin (int slotIndex)
     // Si ya se sabe de otras veces que no cabe, ni siquiera se crea su interfaz.
     const auto known = rackKnownSize.find (plugin);
 
-    if (known != rackKnownSize.end() && ! known->second.resizable && ! fitRackLayoutFor (known->second.w, known->second.h))
+    if (known != rackKnownSize.end() && ! fitRackLayoutFor (known->second.w, known->second.h))
     {
         showRackTooBig (plugin->getName(), known->second.w, known->second.h);
         layoutRackAll();
@@ -1356,7 +1377,7 @@ void MainComponent::showRackPlugin (int slotIndex)
     rackEditorNativeH = juce::jmax (1, rackEditor->getHeight());
     rackKnownSize[plugin] = { rackEditorNativeW, rackEditorNativeH, rackEditor->isResizable() };
 
-    if (! rackEditor->isResizable() && ! fitRackLayoutFor (rackEditorNativeW, rackEditorNativeH))
+    if (! fitRackLayoutFor (rackEditorNativeW, rackEditorNativeH))
     {
         const auto name = plugin->getName();
         const int w = rackEditorNativeW, h = rackEditorNativeH;
@@ -1366,6 +1387,7 @@ void MainComponent::showRackPlugin (int slotIndex)
     }
 
     rackEditorHolder.addAndMakeVisible (*rackEditor);
+    rackEditor->addComponentListener (this);
     layoutRackAll();
 }
 

@@ -15,6 +15,7 @@
 
 //==============================================================================
 class MainComponent : public juce::Component,
+                      private juce::ComponentListener,
                       public juce::DragAndDropContainer,
                       public StripOwner,
                       private juce::ChangeListener,
@@ -89,6 +90,7 @@ private:
     void releaseRackEditor();
     void layoutRackAll();
     void layoutRackEditor();
+    void componentMovedOrResized (juce::Component&, bool wasMoved, bool wasResized) override;
     bool fitRackLayoutFor (int pluginWidth, int pluginHeight);
     void showRackTooBig (const juce::String& pluginName, int w, int h);
     void setRackNotice (const juce::String& text);
