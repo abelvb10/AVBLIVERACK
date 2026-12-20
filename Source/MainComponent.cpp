@@ -40,7 +40,7 @@ MainComponent::MainComponent()
       library (formatManager, dataDir),
       libraryPanel (library, [this] (const juce::PluginDescription& d) { loadPluginInto (selectedStrip, d); }),
       routingPanel (engine),
-      setupPanel (engine.deviceManager)
+      setupPanel (engine.deviceManager, midiManager)
 {
     juce::addDefaultFormatsToManager (formatManager);
 
@@ -182,6 +182,7 @@ MainComponent::MainComponent()
     refreshSessionHistory();
 
     setupPanel.onNumStrips      = [this] (int n) { requestNumStrips (n); };
+    midiManager.setActionHandler ([this] (const juce::String& target, float value) { handleMidiAction (target, value); });
     setupPanel.onRescan         = [this] { library.startScan(); };
     setupPanel.onNewSession     = [this] { newSession(); };
     setupPanel.onOpenSession    = [this] { openSessionDialog(); };
@@ -829,6 +830,7 @@ std::unique_ptr<juce::XmlElement> MainComponent::createSessionXml()
     auto root = std::make_unique<juce::XmlElement> ("SESION");
     root->setAttribute ("version", 1);
     root->addChildElement (engine.createStripsXml().release());
+    midiManager.saveToXml (*root);
     saveCustomLayersToXml (*root);
     return root;
 }
@@ -945,6 +947,7 @@ void MainComponent::applySessionXml (const juce::XmlElement& root)
     windows.clear();      // primero se cierran los editores...
 
     restoreCustomLayersFromXml (root);
+    midiManager.restoreFromXml (root);
     auto* strips = root.getChildByName ("CANALES");
     const int n = strips != nullptr ? juce::jlimit (1, hl::maxStrips, strips->getNumChildElements()) : 32;
 
@@ -1541,4 +1544,32 @@ void MainComponent::restoreCustomLayersFromXml (const juce::XmlElement& root)
             }
             if (! layer.channels.empty()) customLayers.push_back (std::move (layer));
         }
+}
+
+void MainComponent::handleMidiAction (const juce::String& target, float value)
+{
+    const auto channelText = target.fromFirstOccurrenceOf ("Canal ", false, false)
+                                  .upToFirstOccurrenceOf (" · ", false, false);
+    const int stripIndex = channelText.getIntValue() - 1;
+    if (! juce::isPositiveAndBelow (stripIndex, engine.getNumStrips()))
+        return;
+
+    auto& strip = engine.getStrip (stripIndex);
+    if (target.endsWith ("· MUTE"))
+    {
+        strip.muted.store (value >= 0.5f);
+        engine.touchRouting();
+    }
+    else if (target.endsWith ("· FADER"))
+    {
+        const float db = juce::jmap (juce::jlimit (0.0f, 1.0f, value), -60.0f, 12.0f);
+        strip.outputGain.store (juce::Decibels::decibelsToGain (db));
+        engine.touchRouting();
+    }
+    else if (target.endsWith ("· GAIN IN"))
+    {
+        const float db = juce::jmap (juce::jlimit (0.0f, 1.0f, value), -60.0f, 12.0f);
+        strip.inputGain.store (juce::Decibels::decibelsToGain (db));
+        engine.touchRouting();
+    }
 }
