@@ -35,12 +35,69 @@ namespace
 }
 
 //==============================================================================
+
+//==============================================================================
+/** Espera a que el usuario toque un control dentro de la interfaz de un plugin y avisa de que parametro es. */
+class ParamTouchListener : public juce::AudioProcessorListener
+{
+public:
+    ParamTouchListener (juce::AudioProcessor& p, std::function<void (int)> onTouched)
+        : processor (p), callback (std::move (onTouched)), armedAt (juce::Time::getMillisecondCounter())
+    {
+        processor.addListener (this);
+    }
+
+    ~ParamTouchListener() override
+    {
+        alive->store (false);
+        processor.removeListener (this);
+    }
+
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float) override
+    {
+        // Se ignoran los primeros instantes y los parametros no automatizables (medidores, lecturas...).
+        if (juce::Time::getMillisecondCounter() - armedAt < 300)
+            return;
+
+        auto& params = processor.getParameters();
+
+        if (juce::isPositiveAndBelow (index, params.size()) && ! params[index]->isAutomatable())
+            return;
+
+        fire (index);
+    }
+
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+
+    void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index) override   { fire (index); }
+
+private:
+    void fire (int index)
+    {
+        if (fired.exchange (true))
+            return;
+
+        auto flag = alive;
+        auto cb = callback;
+        juce::MessageManager::callAsync ([flag, cb, index] { if (flag->load() && cb) cb (index); });
+    }
+
+    juce::AudioProcessor& processor;
+    std::function<void (int)> callback;
+    juce::uint32 armedAt;
+    std::atomic<bool> fired { false };
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+};
+
 MainComponent::MainComponent()
     : dataDir (makeDataDir()),
       library (formatManager, dataDir),
       libraryPanel (library, [this] (const juce::PluginDescription& d) { loadPluginInto (selectedStrip, d); }),
       routingPanel (engine),
-      setupPanel (engine.deviceManager)
+      setupPanel (engine.deviceManager),
+      midiOverlay (midiMapper,
+                   [this] { return collectMidiTargets(); },
+                   [this] (const juce::String& id, bool rightClick) { return handleMidiTargetClick (id, rightClick); })
 {
     juce::addDefaultFormatsToManager (formatManager);
 
@@ -48,6 +105,14 @@ MainComponent::MainComponent()
     autosaveFile      = dataDir.getChildFile ("ultima-sesion.xml");
 
     engine.initialiseAudio (audioSettingsFile);
+
+    // MIDI: se escuchan todos los controladores activados en SETUP.
+    midiMapFile = dataDir.getChildFile ("midi-map.xml");
+    midiOutFile = dataDir.getChildFile ("midi-salida.txt");
+    midiSettingsFile = dataDir.getChildFile ("midi-ajustes.txt");
+    midiPickup = ! midiSettingsFile.existsAsFile() || midiSettingsFile.loadFileAsString().trim() != "pickup=0";
+    engine.deviceManager.addMidiInputDeviceCallback ({}, &midiMapper);
+    midiMapper.load (midiMapFile);
     engine.deviceManager.addChangeListener (this);
 
     // --- Cabecera ---
@@ -181,6 +246,55 @@ MainComponent::MainComponent()
     showView.addAndMakeVisible (sessionHistoryLabel);
     refreshSessionHistory();
 
+    // --- MIDI ---
+    midiButton.setClickingTogglesState (true);
+    midiButton.setColour (juce::TextButton::buttonColourId, hl::colours::header);
+    midiButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe6a817));
+    midiButton.setColour (juce::TextButton::textColourOffId, hl::colours::text);
+    midiButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    midiButton.setTooltip (hl::T ("Modo MIDI: pulsa un control de la pantalla y mueve o pulsa algo de tu controlador Akai para asignarlo"));
+    midiButton.onClick = [this] { setMidiLearn (midiButton.getToggleState()); };
+    addAndMakeVisible (midiButton);
+
+    addChildComponent (midiOverlay);
+    midiOverlay.setExcluded (&midiButton);
+
+    midiMapper.onChange = [this]
+    {
+        midiOverlay.repaint();
+        midiMapper.save (midiMapFile);
+        setupPanel.setMidiInfo (midiMapper.getNumBindings());
+    };
+
+    midiMapper.onActivity = [this] (const juce::String& text)
+    {
+        setupPanel.setMidiActivity (text);
+
+        if (midiMapper.isLearnMode() && midiMapper.getArmed().isEmpty() && paramLearner == nullptr)
+        {
+            midiHint = hl::T ("MIDI · último mensaje: ") + text;
+            updateStatus();
+        }
+    };
+
+    setupPanel.onMidiOutput = [this] (const juce::String& id) { openMidiOutput (id); };
+    setupPanel.onClearMidi  = [this] { midiMapper.clearAll(); };
+    setupPanel.setMidiPickup (midiPickup);
+    setupPanel.onMidiPickup = [this] (bool enabled)
+    {
+        midiPickup = enabled;
+        midiPicked.clear();
+        midiSettingsFile.replaceWithText (enabled ? "pickup=1" : "pickup=0");
+    };
+    setupPanel.setMidiInfo (midiMapper.getNumBindings());
+
+    if (midiOutFile.existsAsFile())
+    {
+        const auto savedOut = midiOutFile.loadFileAsString().trim();
+        openMidiOutput (savedOut);
+        setupPanel.setMidiOutputSelection (savedOut);
+    }
+
     setupPanel.onNumStrips      = [this] (int n) { requestNumStrips (n); };
     setupPanel.onRescan         = [this] { library.startScan(); };
     setupPanel.onNewSession     = [this] { newSession(); };
@@ -209,6 +323,9 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    paramLearner.reset();
+    engine.deviceManager.removeMidiInputDeviceCallback ({}, &midiMapper);
+    midiMapper.save (midiMapFile);
     engine.deviceManager.removeChangeListener (this);
 
     if (pending.empty())
@@ -262,7 +379,9 @@ void MainComponent::resized()
     headerName.setBounds (nameArea.removeFromTop (30));
     headerInfo.setBounds (nameArea);
 
+    midiButton.setBounds (header.removeFromLeft (64).reduced (4, 11));
     statusLabel.setBounds (header.reduced (8, 12));
+    midiOverlay.setBounds (getLocalBounds());
 
     const bool isOverview = (page == Page::overview);
     auto left = isOverview ? r.removeFromLeft (112) : juce::Rectangle<int>();
@@ -405,6 +524,7 @@ void MainComponent::rebuildLayerButtons()
 
 void MainComponent::showLayer (int layer)
 {
+    midiPicked.clear();
     const int layers = juce::jmax (1, (int) layerButtons.size());
     currentLayer = juce::jlimit (0, layers - 1, layer);
     currentCustomLayer = -1;
@@ -468,6 +588,7 @@ void MainComponent::layoutStrips()
 
 void MainComponent::selectStrip (int stripIndex)
 {
+    midiPicked.clear();
     selectedStrip = juce::jlimit (0, engine.getNumStrips() - 1, stripIndex);
 
     // La navegación con las flechas es global. Si el canal siguiente no
@@ -516,6 +637,25 @@ void MainComponent::updateHeader()
 
 void MainComponent::updateStatus()
 {
+    if (midiMapper.isLearnMode())
+    {
+        const auto hint = midiHint.isNotEmpty() ? midiHint
+                                                : hl::T ("MODO MIDI · haz clic en un control y mueve o pulsa algo del controlador · clic derecho: quitar");
+
+        if (statusLabel.getText() != hint)
+            statusLabel.setText (hint, juce::dontSendNotification);
+
+        return;
+    }
+
+    if (juce::Time::getMillisecondCounter() < midiNoticeUntil)
+    {
+        if (statusLabel.getText() != midiNotice)
+            statusLabel.setText (midiNotice, juce::dontSendNotification);
+
+        return;
+    }
+
     juce::String text;
 
     if (! pending.empty())
@@ -576,6 +716,7 @@ void MainComponent::timerCallback()
 
         updateHeader();
         updateStatus();
+        updateMidiFeedback();
     }
 
     if (tick % (30 * 60) == 0 && pending.empty())
@@ -631,6 +772,7 @@ void MainComponent::requestNumStrips (int newCount)
 
 void MainComponent::doSetNumStrips (int newCount)
 {
+    paramLearner.reset();
     for (int s = newCount; s < engine.getNumStrips(); ++s)
         closeWindowsOfStrip (s);
 
@@ -761,6 +903,7 @@ void MainComponent::requestOpenEditor (int stripIndex, int slotIndex)
 
 void MainComponent::requestRemovePlugin (int stripIndex, int slotIndex)
 {
+    paramLearner.reset();
     auto& st = engine.getStrip (stripIndex);
 
     if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
@@ -938,6 +1081,7 @@ void MainComponent::loadSessionFrom (const juce::File& file)
 
 void MainComponent::applySessionXml (const juce::XmlElement& root)
 {
+    paramLearner.reset();
     pending.clear();
     failedPlugins.clear();
     rackKnownSize.clear();
@@ -1418,6 +1562,7 @@ void MainComponent::refreshSessionHistory()
 
 void MainComponent::showCustomLayer (int index)
 {
+    midiPicked.clear();
     if (! juce::isPositiveAndBelow (index, (int) customLayers.size())) return;
     currentCustomLayer = index;
     for (auto& b : layerButtons) b->setToggleState (false, juce::dontSendNotification);
@@ -1541,4 +1686,498 @@ void MainComponent::restoreCustomLayersFromXml (const juce::XmlElement& root)
             }
             if (! layer.channels.empty()) customLayers.push_back (std::move (layer));
         }
+}
+
+
+//==============================================================================
+// MIDI: asignacion al estilo Resolume
+
+void MainComponent::setMidiLearn (bool shouldLearn)
+{
+    midiMapper.setLearnMode (shouldLearn);
+    paramLearner.reset();
+    midiHint = {};
+    midiButton.setToggleState (shouldLearn, juce::dontSendNotification);
+    midiOverlay.setVisible (shouldLearn);
+
+    if (shouldLearn)
+        midiOverlay.toFront (false);
+
+    updateStatus();
+}
+
+std::vector<MidiLearnOverlay::Target> MainComponent::collectMidiTargets()
+{
+    using T = MidiLearnOverlay::Target;
+    std::vector<T> t;
+
+    // Navegacion (visible siempre)
+    juce::TextButton* tabs[] = { &overviewTab, &rackTab, &showTab, &patchTab, &setupTab };
+
+    for (int i = 0; i < 5; ++i)
+        t.push_back ({ "page:" + juce::String (i), tabs[i], {} });
+
+    t.push_back ({ "nav:prev", &previousChannelButton, {} });
+    t.push_back ({ "nav:next", &nextChannelButton, {} });
+
+    for (size_t i = 0; i < layerButtons.size(); ++i)
+        t.push_back ({ "layer:" + juce::String ((int) i), layerButtons[i].get(), {} });
+
+    for (size_t i = 0; i < customLayerButtons.size(); ++i)
+        t.push_back ({ "custom:" + juce::String ((int) i), customLayerButtons[i].get(), {} });
+
+    t.push_back ({ "act:save", &showSaveButton, {} });
+
+    // Canales visibles (OVERVIEW): se asignan por POSICION en pantalla, igual que Resolume asigna
+    // por casilla. Asi un mismo mando sirve para cualquier capa (1-16, 17-32, CUSTOM...).
+    if (page == Page::overview)
+    {
+        for (size_t k = 0; k < stripComps.size(); ++k)
+        {
+            for (auto& control : stripComps[k]->getMidiControls())
+            {
+                const auto base = "strip:" + juce::String ((int) k) + ":";
+
+                if (control.kind.startsWith ("slot"))
+                {
+                    if (control.kind.substring (4).getIntValue() >= engine.getStrip (stripComps[k]->getIndex()).slots.size())
+                        continue;                  // casilla vacia: nada que asignar
+
+                    const auto slotId = base + "slot:" + control.kind.substring (4);
+                    t.push_back ({ slotId, control.component, slotId + ":" });
+                }
+                else
+                {
+                    t.push_back ({ base + control.kind, control.component, {} });
+                }
+            }
+        }
+    }
+
+    // RACK: los mandos actuan sobre el canal seleccionado
+    if (page == Page::rack)
+    {
+        t.push_back ({ "sel:in", &rackInPanel.getFaderComponent(), {} });
+        t.push_back ({ "sel:out", &rackOutPanel.getFaderComponent(), {} });
+        t.push_back ({ "sel:mute", &rackOutPanel.getMuteComponent(), {} });
+
+        for (size_t i = 0; i < rackPluginButtons.size(); ++i)
+        {
+            const auto slotId = "rack:slot:" + juce::String ((int) i);
+            t.push_back ({ slotId, rackPluginButtons[i].get(), slotId + ":" });
+        }
+    }
+
+    return t;
+}
+
+bool MainComponent::handleMidiTargetClick (const juce::String& id, bool rightClick)
+{
+    const auto parts = juce::StringArray::fromTokens (id, ":", "");
+    const bool isSlot = (parts[0] == "strip" && parts.size() == 4 && parts[2] == "slot")
+                         || (parts[0] == "rack" && parts.size() == 3 && parts[1] == "slot");
+
+    if (! isSlot)
+        return false;
+
+    paramLearner.reset();
+    midiHint = {};
+
+    if (rightClick)
+        midiMapper.clearBindingsWithPrefix (id + ":");
+    else
+        showMidiSlotMenu (id);
+
+    return true;
+}
+
+bool MainComponent::resolveSlotId (const juce::String& slotId, int& stripIndex, int& slotIndex) const
+{
+    const auto parts = juce::StringArray::fromTokens (slotId, ":", "");
+
+    if (parts[0] == "strip" && parts.size() >= 4)
+    {
+        const int k = parts[1].getIntValue();
+
+        if (! juce::isPositiveAndBelow (k, (int) stripComps.size()))
+            return false;
+
+        stripIndex = stripComps[(size_t) k]->getIndex();
+        slotIndex = parts[3].getIntValue();
+        return true;
+    }
+
+    if (parts[0] == "rack" && parts.size() >= 3)
+    {
+        stripIndex = selectedStrip;
+        slotIndex = parts[2].getIntValue();
+        return true;
+    }
+
+    return false;
+}
+
+void MainComponent::showMidiSlotMenu (const juce::String& slotId)
+{
+    int stripIndex = 0, slotIndex = 0;
+
+    if (! resolveSlotId (slotId, stripIndex, slotIndex)
+         || ! juce::isPositiveAndBelow (slotIndex, engine.getStrip (stripIndex).slots.size()))
+    {
+        midiHint = hl::T ("MIDI · esa casilla no tiene ningún plugin");
+        updateStatus();
+        return;
+    }
+
+    const bool inRack = slotId.startsWith ("rack:");
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (engine.getStrip (stripIndex).slots.getUnchecked (slotIndex)->name);
+    menu.addItem (1, hl::T ("Asignar BYPASS (activar / desactivar el plugin)"));
+
+    if (inRack)
+        menu.addItem (2, hl::T ("Asignar SELECCIONAR este plugin en RACK"));
+
+    menu.addItem (3, hl::T ("Asignar un PARÁMETRO del plugin (después tocas un control en su interfaz)"));
+    menu.addSeparator();
+    menu.addItem (4, hl::T ("Quitar las asignaciones de este plugin"));
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, slotId] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        switch (result)
+        {
+            case 1: safe->midiMapper.arm (slotId + ":byp"); break;
+            case 2: safe->midiMapper.arm (slotId + ":select"); break;
+            case 3: safe->startParamLearn (slotId); break;
+            case 4: safe->midiMapper.clearBindingsWithPrefix (slotId + ":"); break;
+            default: break;
+        }
+    });
+}
+
+void MainComponent::startParamLearn (const juce::String& slotId)
+{
+    int stripIndex = 0, slotIndex = 0;
+
+    if (! resolveSlotId (slotId, stripIndex, slotIndex)
+         || ! juce::isPositiveAndBelow (slotIndex, engine.getStrip (stripIndex).slots.size()))
+        return;
+
+    auto* plugin = engine.getStrip (stripIndex).slots.getUnchecked (slotIndex)->plugin.get();
+    const auto pluginName = plugin->getName();
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    paramLearner = std::make_unique<ParamTouchListener> (*plugin, [safe, slotId, plugin, pluginName] (int paramIndex)
+    {
+        if (safe == nullptr)
+            return;
+
+        auto& params = plugin->getParameters();
+        const auto paramName = juce::isPositiveAndBelow (paramIndex, params.size()) ? params[paramIndex]->getName (40)
+                                                                                    : juce::String (paramIndex);
+        safe->paramLearner.reset();
+        safe->midiMapper.arm (slotId + ":param:" + juce::String (paramIndex));
+        safe->midiHint = hl::T ("MIDI · parámetro «") + paramName + hl::T ("» elegido. Ahora mueve el mando del controlador.");
+        safe->updateStatus();
+    });
+
+    midiHint = hl::T ("MIDI · mueve un control DENTRO de la interfaz de «") + pluginName
+               + hl::T ("» (déjala abierta en RACK o en una ventana)");
+    updateStatus();
+}
+
+void MainComponent::applySlotAction (int stripIndex, int slotIndex, const juce::String& action, float v, bool isNote)
+{
+    auto& st = engine.getStrip (stripIndex);
+
+    if (! juce::isPositiveAndBelow (slotIndex, st.slots.size()))
+        return;
+
+    auto* plugin = st.slots.getUnchecked (slotIndex)->plugin.get();
+
+    if (action == "byp")
+    {
+        const bool current = st.slots.getUnchecked (slotIndex)->bypassed.load();
+        engine.setBypassed (stripIndex, slotIndex, isNote ? ! current : v >= 0.5f);
+    }
+    else if (action == "select")
+    {
+        if (isNote || v >= 0.5f)
+        {
+            if (stripIndex != selectedStrip)
+                selectStrip (stripIndex);
+
+            if (page != Page::rack)
+                setPage (Page::rack);
+
+            showRackPlugin (slotIndex);
+        }
+    }
+    else if (action.startsWith ("param:"))
+    {
+        auto& params = plugin->getParameters();
+        const int p = action.fromFirstOccurrenceOf ("param:", false, false).getIntValue();
+
+        if (juce::isPositiveAndBelow (p, params.size()))
+            params[p]->setValueNotifyingHost (isNote ? (params[p]->getValue() < 0.5f ? 1.0f : 0.0f) : v);
+    }
+}
+
+void MainComponent::midiControl (const juce::String& id, float v, bool isNote)
+{
+    const auto parts = juce::StringArray::fromTokens (id, ":", "");
+    const bool trigger = isNote || v >= 0.5f;
+
+    if (! isNote && ! passesPickup (id, v))
+        return;
+
+    if (parts[0] == "page")
+    {
+        if (trigger)
+            setPage ((Page) juce::jlimit (0, 4, parts[1].getIntValue()));
+    }
+    else if (parts[0] == "layer")
+    {
+        if (trigger && page == Page::overview)
+            showLayer (parts[1].getIntValue());
+    }
+    else if (parts[0] == "custom")
+    {
+        if (trigger && page == Page::overview)
+            showCustomLayer (parts[1].getIntValue());
+    }
+    else if (parts[0] == "nav")
+    {
+        if (trigger)
+            selectStrip (selectedStrip + (parts[1] == "prev" ? -1 : 1));
+    }
+    else if (parts[0] == "act")
+    {
+        if (trigger && parts[1] == "save")
+            quickSave();
+    }
+    else if (parts[0] == "sel")
+    {
+        auto& st = engine.getStrip (selectedStrip);
+
+        if (parts[1] == "in" || parts[1] == "out")
+        {
+            const float db = isNote ? 0.0f : rackgain::minDb + v * (rackgain::maxDb - rackgain::minDb);
+            (parts[1] == "in" ? st.inputGain : st.outputGain).store (rackgain::dbToGain (db));
+            engine.touchRouting();
+        }
+        else if (parts[1] == "mute")
+        {
+            st.muted.store (isNote ? ! st.muted.load() : v >= 0.5f);
+            engine.touchRouting();
+        }
+    }
+    else if (parts[0] == "rack" && parts[1] == "slot")
+    {
+        // rack:slot:J:accion[:param:P]
+        applySlotAction (selectedStrip, parts[2].getIntValue(), id.fromFirstOccurrenceOf ("rack:slot:" + parts[2] + ":", false, false), v, isNote);
+    }
+    else if (parts[0] == "strip")
+    {
+        const int k = parts[1].getIntValue();
+
+        if (! juce::isPositiveAndBelow (k, (int) stripComps.size()))
+            return;                       // en esta capa no hay tantos canales
+
+        auto& comp = *stripComps[(size_t) k];
+
+        if (parts[2] == "slot")
+            applySlotAction (comp.getIndex(), parts[3].getIntValue(),
+                             id.fromFirstOccurrenceOf ("strip:" + parts[1] + ":slot:" + parts[3] + ":", false, false), v, isNote);
+        else
+            comp.applyMidi (parts[2], v, isNote);
+    }
+
+    if (! isNote)
+    {
+        const float after = currentNormalized (id);
+
+        if (after >= 0.0f)
+            midiApplied[id] = after;
+    }
+
+    // Los canales y paneles se actualizan solos unas veces por segundo; se adelanta para que se vea al instante.
+    for (auto& c : stripComps)
+        c->refreshState();
+
+    if (page == Page::rack)
+    {
+        rackInPanel.refresh();
+        rackOutPanel.refresh();
+    }
+}
+
+bool MainComponent::queryMidiState (const juce::String& id) const
+{
+    const auto t = juce::StringArray::fromTokens (id, ":", "");
+
+    if (t[0] == "page")    return (int) page == t[1].getIntValue();
+    if (t[0] == "layer")   return currentCustomLayer < 0 && currentLayer == t[1].getIntValue();
+    if (t[0] == "custom")  return currentCustomLayer == t[1].getIntValue();
+
+    if (t[0] == "sel" && t[1] == "mute")
+        return engine.getStrip (selectedStrip).muted.load();
+
+    if (t[0] == "strip" && juce::isPositiveAndBelow (t[1].getIntValue(), (int) stripComps.size()))
+    {
+        const int s = stripComps[(size_t) t[1].getIntValue()]->getIndex();
+        const auto& st = engine.getStrip (s);
+
+        if (t[2] == "mute")    return st.muted.load();
+        if (t[2] == "select")  return s == selectedStrip;
+
+        if (t[2] == "slot" && t[4] == "byp")
+        {
+            const int j = t[3].getIntValue();
+            return j < st.slots.size() && st.slots.getUnchecked (j)->bypassed.load();
+        }
+    }
+
+    if (t[0] == "rack" && t[1] == "slot")
+    {
+        const int j = t[2].getIntValue();
+        const auto& st = engine.getStrip (selectedStrip);
+
+        if (t[3] == "select")  return rackLastSlot[(size_t) selectedStrip] == j && page == Page::rack;
+        if (t[3] == "byp")     return j < st.slots.size() && st.slots.getUnchecked (j)->bypassed.load();
+    }
+
+    return false;
+}
+
+void MainComponent::updateMidiFeedback()
+{
+    if (midiOutput == nullptr)
+        return;
+
+    // Los pads asignados (notas) se encienden o apagan segun el estado del control, como hace Resolume.
+    for (const auto& b : midiMapper.getBindings())
+    {
+        if (b.type != 1)
+            continue;
+
+        const bool state = queryMidiState (b.id);
+        const auto key = juce::String (b.channel) + ":" + juce::String (b.number);
+        const auto it = midiLedState.find (key);
+
+        if (it != midiLedState.end() && it->second == state)
+            continue;
+
+        midiLedState[key] = state;
+        midiOutput->sendMessageNow (juce::MidiMessage::noteOn (b.channel, b.number, (juce::uint8) (state ? 127 : 0)));
+    }
+}
+
+void MainComponent::openMidiOutput (const juce::String& identifier)
+{
+    midiOutput.reset();
+    midiLedState.clear();
+
+    if (identifier.isNotEmpty())
+        midiOutput = juce::MidiOutput::openDevice (identifier);
+
+    midiOutFile.replaceWithText (identifier);
+}
+
+
+// Valor actual (0..1) de un control continuo, o -1 si el control no es continuo.
+float MainComponent::currentNormalized (const juce::String& id) const
+{
+    const auto t = juce::StringArray::fromTokens (id, ":", "");
+    auto gain01 = [] (float gain) { return (rackgain::gainToDb (gain) - rackgain::minDb) / (rackgain::maxDb - rackgain::minDb); };
+
+    auto paramValue = [this] (int stripIndex, int slot, int p) -> float
+    {
+        const auto& st = engine.getStrip (stripIndex);
+
+        if (! juce::isPositiveAndBelow (slot, st.slots.size()))
+            return -1.0f;
+
+        auto& params = st.slots.getUnchecked (slot)->plugin->getParameters();
+        return juce::isPositiveAndBelow (p, params.size()) ? params[p]->getValue() : -1.0f;
+    };
+
+    if (t[0] == "sel" && (t[1] == "in" || t[1] == "out"))
+    {
+        const auto& st = engine.getStrip (selectedStrip);
+        return gain01 ((t[1] == "in" ? st.inputGain : st.outputGain).load());
+    }
+
+    if (t[0] == "strip" && juce::isPositiveAndBelow (t[1].getIntValue(), (int) stripComps.size()))
+    {
+        const int s = stripComps[(size_t) t[1].getIntValue()]->getIndex();
+
+        if (t[2] == "in" || t[2] == "out")
+            return gain01 ((t[2] == "in" ? engine.getStrip (s).inputGain : engine.getStrip (s).outputGain).load());
+
+        if (t[2] == "slot" && t.size() >= 6 && t[4] == "param")
+            return paramValue (s, t[3].getIntValue(), t[5].getIntValue());
+    }
+
+    if (t[0] == "rack" && t[1] == "slot" && t.size() >= 5 && t[3] == "param")
+        return paramValue (selectedStrip, t[2].getIntValue(), t[4].getIntValue());
+
+    return -1.0f;
+}
+
+// Recogida de valor: un mando fisico casi nunca esta donde esta el control de pantalla. Hasta que no
+// "alcanza" el valor actual (o lo cruza), no actua; asi no hay saltos bruscos de volumen en directo.
+bool MainComponent::passesPickup (const juce::String& id, float v)
+{
+    if (! midiPickup)
+        return true;
+
+    const float cur = currentNormalized (id);
+
+    if (cur < 0.0f)
+        return true;                                   // no es un control continuo
+
+    const auto lastIt = midiLastValue.find (id);
+    const bool hasLast = lastIt != midiLastValue.end();
+    const float last = hasLast ? lastIt->second : v;
+    midiLastValue[id] = v;
+
+    bool& picked = midiPicked[id];
+
+    // Si el valor ya no es el que dejo el ultimo mensaje MIDI, alguien lo movio por otro lado
+    // (en pantalla, desde otra capa...): el mando tiene que volver a engancharlo.
+    if (picked)
+    {
+        const auto applied = midiApplied.find (id);
+
+        if (applied != midiApplied.end() && std::abs (cur - applied->second) > 0.05f)
+            picked = false;
+    }
+
+    if (picked)
+        return true;
+
+    const bool near = std::abs (v - cur) <= 0.04f;
+    const bool crossed = hasLast && (last - cur) * (v - cur) <= 0.0f;
+
+    if (near || crossed)
+    {
+        picked = true;
+        return true;
+    }
+
+    const bool isGain = id.endsWith (":in") || id.endsWith (":out");
+    const auto target = isGain ? juce::String (rackgain::minDb + cur * (rackgain::maxDb - rackgain::minDb), 1) + " dB"
+                               : juce::String (juce::roundToInt (cur * 100.0f)) + " %";
+
+    midiNotice = hl::T ("MIDI · lleva el mando hasta ") + target + hl::T (" para engancharlo");
+    midiNoticeUntil = juce::Time::getMillisecondCounter() + 2500;
+    updateStatus();
+    return false;
 }

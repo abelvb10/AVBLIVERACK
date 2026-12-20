@@ -254,6 +254,9 @@ public:
         }
     }
 
+    juce::Component& getFaderComponent()   { return fader; }
+    juce::Component& getMuteComponent()    { return muteButton; }
+
     void setStrip (int index)
     {
         stripIndex = juce::jlimit (0, hl::maxStrips - 1, index);

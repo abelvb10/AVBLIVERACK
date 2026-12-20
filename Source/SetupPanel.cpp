@@ -154,6 +154,94 @@ SetupPanel::SetupPanel (juce::AudioDeviceManager& dm)
 
     pluginsInfo.setText (hl::T ("La biblioteca se actualiza sola al arrancar. Pulsa el botón solo si acabas de instalar un plugin."),
                          juce::dontSendNotification);
+
+    // --- MIDI ---
+    styleTitle (midiTitle, hl::T ("MIDI · CONTROLADOR AKAI"));
+    styleInfo (midiInfo);
+    styleInfo (midiActivity);
+    midiOutLabel.setText (hl::T ("Salida (LEDs):"), juce::dontSendNotification);
+    midiOutLabel.setColour (juce::Label::textColourId, hl::colours::text);
+    styleButton (midiRefreshButton, hl::T ("Actualizar lista"));
+    styleButton (midiClearButton, hl::T ("Borrar asignaciones"));
+    midiRefreshButton.onClick = [this] { refreshMidiDevices(); };
+    midiClearButton.onClick = [this] { if (onClearMidi) onClearMidi(); };
+    midiOutBox.onChange = [this]
+    {
+        const int id = midiOutBox.getSelectedId();
+
+        if (onMidiOutput)
+            onMidiOutput (id >= 2 && id - 2 < midiOutputs.size() ? midiOutputs[id - 2].identifier : juce::String());
+    };
+
+    midiPickupButton.setButtonText (hl::T ("Recogida de valor: el mando no actúa hasta alcanzar el valor actual (evita saltos de volumen)"));
+    midiPickupButton.setToggleState (true, juce::dontSendNotification);
+    midiPickupButton.onClick = [this] { if (onMidiPickup) onMidiPickup (midiPickupButton.getToggleState()); };
+    addAndMakeVisible (midiPickupButton);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &midiTitle, &midiInfo, &midiActivity, &midiOutLabel,
+                                                              &midiOutBox, &midiRefreshButton, &midiClearButton })
+        addAndMakeVisible (*c);
+
+    midiInfo.setText (hl::T ("Activa tu controlador y pulsa MIDI (arriba) para asignar controles."), juce::dontSendNotification);
+    refreshMidiDevices();
+}
+
+void SetupPanel::refreshMidiDevices()
+{
+    midiInputButtons.clear();
+    midiInputs = juce::MidiInput::getAvailableDevices();
+    midiOutputs = juce::MidiOutput::getAvailableDevices();
+
+    for (const auto& d : midiInputs)
+    {
+        auto b = std::make_unique<juce::ToggleButton> (d.name);
+        b->setToggleState (deviceManager.isMidiInputDeviceEnabled (d.identifier), juce::dontSendNotification);
+        b->onClick = [this, id = d.identifier, raw = b.get()]
+        {
+            deviceManager.setMidiInputDeviceEnabled (id, raw->getToggleState());
+        };
+        addAndMakeVisible (*b);
+        midiInputButtons.push_back (std::move (b));
+    }
+
+    const auto keep = midiOutBox.getSelectedId() >= 2 && midiOutBox.getSelectedId() - 2 < midiOutputs.size()
+                          ? midiOutputs[midiOutBox.getSelectedId() - 2].identifier : juce::String();
+
+    midiOutBox.clear (juce::dontSendNotification);
+    midiOutBox.addItem (hl::T ("(sin salida)"), 1);
+
+    for (int i = 0; i < midiOutputs.size(); ++i)
+        midiOutBox.addItem (midiOutputs[i].name, i + 2);
+
+    setMidiOutputSelection (keep);
+    resized();
+}
+
+void SetupPanel::setMidiPickup (bool enabled)
+{
+    midiPickupButton.setToggleState (enabled, juce::dontSendNotification);
+}
+
+void SetupPanel::setMidiOutputSelection (const juce::String& identifier)
+{
+    int id = 1;
+
+    for (int i = 0; i < midiOutputs.size(); ++i)
+        if (identifier.isNotEmpty() && midiOutputs[i].identifier == identifier)
+            id = i + 2;
+
+    midiOutBox.setSelectedId (id, juce::dontSendNotification);
+}
+
+void SetupPanel::setMidiInfo (int numBindings)
+{
+    midiInfo.setText (juce::String (numBindings) + hl::T (" asignaciones MIDI guardadas. Marca tu controlador, pulsa MIDI (arriba), haz clic en un control y mueve o pulsa algo del Akai."),
+                      juce::dontSendNotification);
+}
+
+void SetupPanel::setMidiActivity (const juce::String& text)
+{
+    midiActivity.setText (hl::T ("Último mensaje recibido: ") + text, juce::dontSendNotification);
 }
 
 void SetupPanel::setInfo (const juce::String& sessionName, int numStrips)
@@ -221,4 +309,28 @@ void SetupPanel::resized()
     pluginsTitle.setBounds (right.removeFromTop (22));
     rescanButton.setBounds (right.removeFromTop (rowH).removeFromLeft (190));
     pluginsInfo.setBounds (right.removeFromTop (40));
+
+    right.removeFromTop (18);
+    midiTitle.setBounds (right.removeFromTop (22));
+    midiInfo.setBounds (right.removeFromTop (34));
+
+    for (auto& b : midiInputButtons)
+        b->setBounds (right.removeFromTop (24).removeFromLeft (360));
+
+    if (midiInputButtons.empty())
+        right.removeFromTop (6);
+
+    {
+        auto row = right.removeFromTop (rowH).reduced (0, 2);
+        midiOutLabel.setBounds (row.removeFromLeft (100));
+        midiOutBox.setBounds (row.removeFromLeft (260));
+    }
+    {
+        auto row = right.removeFromTop (rowH);
+        midiRefreshButton.setBounds (row.removeFromLeft (140));
+        row.removeFromLeft (6);
+        midiClearButton.setBounds (row.removeFromLeft (170));
+    }
+    midiPickupButton.setBounds (right.removeFromTop (26));
+    midiActivity.setBounds (right.removeFromTop (22));
 }

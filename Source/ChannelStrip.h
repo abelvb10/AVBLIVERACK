@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioEngine.h"
+#include <vector>
 
 //==============================================================================
 /** Lo que un canal necesita pedirle a la ventana principal. */
@@ -88,6 +89,13 @@ public:
     void updateMeters();
     /** Actualiza textos y estados desde el motor. */
     void refreshState();
+
+    // --- MIDI ---
+    struct MidiControl { juce::String kind; juce::Component* component; };
+    /** Controles asignables a un mando MIDI: in, out, mute, select y las casillas "slotN". */
+    std::vector<MidiControl> getMidiControls();
+    /** Aplica un mensaje MIDI a uno de ellos (kind: in, out, mute o select). */
+    void applyMidi (const juce::String& kind, float value01, bool isNote);
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;

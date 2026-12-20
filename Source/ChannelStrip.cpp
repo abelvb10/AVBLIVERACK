@@ -648,3 +648,42 @@ void ChannelStripComponent::showSlotMenu (int slotIndex)
                             safe->refreshState();
                         });
 }
+
+
+//==============================================================================
+// MIDI
+
+std::vector<ChannelStripComponent::MidiControl> ChannelStripComponent::getMidiControls()
+{
+    std::vector<MidiControl> list { { "in", &gainInKnob }, { "out", &fader }, { "mute", &muteButton }, { "select", &nameLabel } };
+
+    for (int i = 0; i < hl::maxSlotsPerStrip; ++i)
+        list.push_back ({ "slot" + juce::String (i), &slots[i] });
+
+    return list;
+}
+
+void ChannelStripComponent::applyMidi (const juce::String& kind, float value01, bool isNote)
+{
+    auto& st = engine.getStrip (index);
+
+    if (kind == "in" || kind == "out")
+    {
+        // Mando continuo: recorre todo el rango. Una tecla / pad devuelve la ganancia a 0 dB.
+        auto& knob = (kind == "in") ? gainInKnob : fader;
+        const double db = isNote ? 0.0 : (double) minDb + (double) value01 * ((double) maxDb - (double) minDb);
+        knob.setValue (db, juce::sendNotificationSync);
+    }
+    else if (kind == "mute")
+    {
+        const bool now = isNote ? ! st.muted.load() : value01 >= 0.5f;
+        st.muted.store (now);
+        muteButton.setToggleState (now, juce::dontSendNotification);
+        engine.touchRouting();
+    }
+    else if (kind == "select")
+    {
+        if (isNote || value01 >= 0.5f)
+            owner.requestSelect (index);
+    }
+}

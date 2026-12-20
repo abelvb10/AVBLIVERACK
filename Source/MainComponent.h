@@ -2,6 +2,7 @@
 
 #include "AudioEngine.h"
 #include "ChannelStrip.h"
+#include "MidiMapper.h"
 #include "PluginLibrary.h"
 #include "PluginWindow.h"
 #include "RackGainPanel.h"
@@ -14,11 +15,14 @@
 #include <vector>
 
 //==============================================================================
+class ParamTouchListener;
+
 class MainComponent : public juce::Component,
                       private juce::ComponentListener,
                       public juce::DragAndDropContainer,
                       public StripOwner,
                       private juce::ChangeListener,
+                      private MidiMapper::Listener,
                       private juce::Timer
 {
 public:
@@ -99,6 +103,21 @@ private:
     void refreshSessionHistory();
     void addSessionToHistory (const juce::File& file);
 
+    // MIDI (controladores Akai y similares), asignacion al estilo Resolume
+    void midiControl (const juce::String& controlId, float value01, bool isNote) override;
+    void setMidiLearn (bool shouldLearn);
+    std::vector<MidiLearnOverlay::Target> collectMidiTargets();
+    bool handleMidiTargetClick (const juce::String& id, bool rightClick);
+    void showMidiSlotMenu (const juce::String& slotId);
+    void startParamLearn (const juce::String& slotId);
+    bool resolveSlotId (const juce::String& slotId, int& stripIndex, int& slotIndex) const;
+    void applySlotAction (int stripIndex, int slotIndex, const juce::String& action, float value01, bool isNote);
+    bool queryMidiState (const juce::String& id) const;
+    float currentNormalized (const juce::String& id) const;
+    bool passesPickup (const juce::String& id, float value01);
+    void updateMidiFeedback();
+    void openMidiOutput (const juce::String& identifier);
+
     // Orden de declaracion = inverso al de destruccion: primero se destruyen las
     // ventanas (y sus editores), despues los plugins (dentro del motor) y por
     // ultimo el gestor de formatos.
@@ -111,6 +130,7 @@ private:
     juce::Label headerName, headerInfo, statusLabel;
     juce::TextButton previousChannelButton { "◀" }, nextChannelButton { "▶" };
     juce::TextButton overviewTab, rackTab, showTab, patchTab, setupTab;
+    juce::TextButton midiButton { "MIDI" };
 
     // Capas (bancos de 16 canales)
     juce::Label layersTitle;
@@ -156,6 +176,22 @@ private:
     PluginLibraryPanel libraryPanel;
     RoutingPanel routingPanel;
     SetupPanel setupPanel;
+
+    // MIDI
+    MidiMapper midiMapper { *this };
+    MidiLearnOverlay midiOverlay;
+    juce::File midiMapFile, midiOutFile;
+    juce::String midiHint;
+    bool midiPickup = true;                                       // recogida de valor (soft takeover)
+    std::map<juce::String, bool> midiPicked;
+    std::map<juce::String, float> midiLastValue;
+    std::map<juce::String, float> midiApplied;                    // valor en que dejo el control el ultimo mensaje MIDI
+    juce::String midiNotice;
+    juce::uint32 midiNoticeUntil = 0;
+    juce::File midiSettingsFile;
+    std::unique_ptr<juce::MidiOutput> midiOutput;                 // salida hacia el controlador (LEDs)
+    std::map<juce::String, bool> midiLedState;                    // ultimo estado enviado a cada pad
+    std::unique_ptr<ParamTouchListener> paramLearner;             // esperando que se toque un parametro del plugin
 
     std::vector<std::unique_ptr<PluginWindow>> windows;
 
