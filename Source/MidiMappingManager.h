@@ -41,8 +41,6 @@ public:
     bool openDevice (const juce::String& identifier);
     void closeDevice();
     juce::String getOpenedDeviceName() const;
-    bool isDeviceOpen() const noexcept { return input != nullptr; }
-
     void beginLearn (const juce::String& target);
     void cancelLearn();
     bool isLearning() const noexcept { return learning.load(); }
