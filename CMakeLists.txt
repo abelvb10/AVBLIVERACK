@@ -34,6 +34,8 @@ target_sources(AVBLiveRack PRIVATE
     Source/RoutingMatrix.h
     Source/SetupPanel.cpp
     Source/SetupPanel.h
+    Source/MidiMappingManager.cpp
+    Source/MidiMappingManager.h
     Source/PluginWindow.h
     Source/MainComponent.cpp
     Source/MainComponent.h)
