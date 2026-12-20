@@ -1,4 +1,5 @@
 #include "MidiMappingManager.h"
+#include <algorithm>
 
 MidiMappingManager::~MidiMappingManager()
 {
@@ -173,6 +174,7 @@ void MidiMappingManager::dispatchMessage (const juce::MidiMessage& message)
                            : (message.isNoteOn() ? 1.0f : 0.0f);
 
     ActionHandler handler;
+    std::vector<std::pair<juce::String, float>> actions;
     {
         const juce::ScopedLock sl (lock);
         lastMessage = (isCC ? "CC " : "NOTE ") + juce::String (number)
@@ -187,18 +189,18 @@ void MidiMappingManager::dispatchMessage (const juce::MidiMessage& message)
             m.channel = channel;
             m.number = number;
             mappings.erase (std::remove_if (mappings.begin(), mappings.end(),
-                [&m] (const Mapping& old)
-                { return old.target == m.target; }), mappings.end());
+                [&m] (const Mapping& old) { return old.target == m.target; }), mappings.end());
             mappings.push_back (m);
             learnTarget.clear();
         }
 
         handler = actionHandler;
         for (const auto& m : mappings)
-            if (m.messageType == type && m.channel == channel && m.number == number && handler)
-            {
-                const float scaled = m.minimum + raw * (m.maximum - m.minimum);
-                handler (m.target, scaled);
-            }
+            if (m.messageType == type && m.channel == channel && m.number == number)
+                actions.emplace_back (m.target, m.minimum + raw * (m.maximum - m.minimum));
     }
+
+    if (handler != nullptr)
+        for (const auto& action : actions)
+            handler (action.first, action.second);
 }
