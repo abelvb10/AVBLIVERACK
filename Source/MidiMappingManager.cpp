@@ -35,6 +35,7 @@ bool MidiMappingManager::openDevice (const juce::String& identifier)
             {
                 openedName = d.name;
                 input->start();
+                deviceOpen.store (true);
                 return true;
             }
             break;
@@ -50,6 +51,7 @@ void MidiMappingManager::closeDevice()
         input.reset();
     }
     openedName.clear();
+    deviceOpen.store (false);
 }
 
 juce::String MidiMappingManager::getOpenedDeviceName() const
@@ -90,13 +92,21 @@ void MidiMappingManager::setActionHandler (ActionHandler handler)
     actionHandler = std::move (handler);
 }
 
+std::vector<MidiMappingManager::Mapping> MidiMappingManager::getMappings() const
+{
+    const juce::ScopedLock sl (lock);
+    return mappings;
+}
+
 void MidiMappingManager::clearMappings()
 {
+    const juce::ScopedLock sl (lock);
     mappings.clear();
 }
 
 bool MidiMappingManager::removeMapping (int index)
 {
+    const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) mappings.size()))
         return false;
     mappings.erase (mappings.begin() + index);
@@ -105,6 +115,7 @@ bool MidiMappingManager::removeMapping (int index)
 
 void MidiMappingManager::saveToXml (juce::XmlElement& parent) const
 {
+    const juce::ScopedLock sl (lock);
     auto* root = parent.createNewChildElement ("MIDI_MAPPINGS");
     for (const auto& m : mappings)
     {
@@ -121,6 +132,7 @@ void MidiMappingManager::saveToXml (juce::XmlElement& parent) const
 
 void MidiMappingManager::restoreFromXml (const juce::XmlElement& parent)
 {
+    const juce::ScopedLock sl (lock);
     mappings.clear();
     if (auto* root = parent.getChildByName ("MIDI_MAPPINGS"))
         for (auto* e : root->getChildWithTagNameIterator ("MAP"))
@@ -142,26 +154,24 @@ void MidiMappingManager::handleIncomingMidiMessage (juce::MidiInput*, const juce
 {
     if (! (message.isController() || message.isNoteOn() || message.isNoteOff()))
         return;
-
     {
         const juce::ScopedLock sl (lock);
-        pendingMessage = message;
-        hasPendingMessage.store (true);
+        if (pendingMessages.size() >= 2048)
+            pendingMessages.remove (0);
+        pendingMessages.add (message);
     }
     triggerAsyncUpdate();
 }
 
 void MidiMappingManager::handleAsyncUpdate()
 {
-    if (! hasPendingMessage.exchange (false))
-        return;
-
-    juce::MidiMessage message;
+    juce::Array<juce::MidiMessage> batch;
     {
         const juce::ScopedLock sl (lock);
-        message = pendingMessage;
+        batch.swapWith (pendingMessages);
     }
-    dispatchMessage (message);
+    for (const auto& message : batch)
+        dispatchMessage (message);
 }
 
 void MidiMappingManager::dispatchMessage (const juce::MidiMessage& message)
