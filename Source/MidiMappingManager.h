@@ -50,7 +50,8 @@ public:
     juce::String getLastMessage() const;
 
     void setActionHandler (ActionHandler handler);
-    const std::vector<Mapping>& getMappings() const noexcept { return mappings; }
+    std::vector<Mapping> getMappings() const;
+    bool isDeviceOpen() const noexcept { return deviceOpen.load(); }
     void clearMappings();
     bool removeMapping (int index);
     void saveToXml (juce::XmlElement& parent) const;
@@ -65,10 +66,10 @@ private:
     std::vector<Mapping> mappings;
     ActionHandler actionHandler;
     mutable juce::CriticalSection lock;
-    juce::MidiMessage pendingMessage;
+    juce::Array<juce::MidiMessage> pendingMessages;
     juce::String openedName, learnTarget, lastMessage;
     std::atomic<bool> learning { false };
-    std::atomic<bool> hasPendingMessage { false };
+    std::atomic<bool> deviceOpen { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MidiMappingManager)
 };
