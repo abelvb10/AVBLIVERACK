@@ -98,6 +98,7 @@ private:
     bool hasFloatingWindow (juce::AudioPluginInstance* plugin) const;
     void refreshSessionHistory();
     void addSessionToHistory (const juce::File& file);
+    void handleMidiAction (const juce::String& target, float value);
 
     // Orden de declaracion = inverso al de destruccion: primero se destruyen las
     // ventanas (y sus editores), despues los plugins (dentro del motor) y por
@@ -106,6 +107,7 @@ private:
     juce::File dataDir, audioSettingsFile, autosaveFile;
     PluginLibrary library;
     AudioEngine engine;
+    MidiMappingManager midiManager;
 
     // Cabecera
     juce::Label headerName, headerInfo, statusLabel;
