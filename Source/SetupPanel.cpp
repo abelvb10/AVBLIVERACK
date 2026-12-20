@@ -26,8 +26,8 @@ namespace
     }
 }
 
-SetupPanel::SetupPanel (juce::AudioDeviceManager& dm)
-    : deviceManager (dm),
+SetupPanel::SetupPanel (juce::AudioDeviceManager& dm, MidiMappingManager& mm)
+    : deviceManager (dm), midiManager (mm),
       selector (dm, 0, hl::maxDeviceChannels, 0, hl::maxDeviceChannels, false, false, false, false)
 {
     styleTitle (audioTitle, hl::T ("AUDIO"));
@@ -152,12 +152,97 @@ SetupPanel::SetupPanel (juce::AudioDeviceManager& dm)
     for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &rescanButton })
         addAndMakeVisible (*b);
 
+
+    styleTitle (midiTitle, "MIDI · CONTROLADOR UNIVERSAL");
+    addAndMakeVisible (midiTitle);
+    midiDeviceBox.setTextWhenNothingSelected ("Selecciona una entrada MIDI");
+    addAndMakeVisible (midiDeviceBox);
+    midiTargetBox.setTextWhenNothingSelected ("Selecciona la función a controlar");
+    addAndMakeVisible (midiTargetBox);
+    for (auto* b : { &midiRefreshButton, &midiConnectButton, &midiLearnButton, &midiCancelButton,
+                     &midiRemoveButton, &midiSaveButton, &midiLoadButton })
+    {
+        styleButton (*b, b->getButtonText());
+        addAndMakeVisible (*b);
+    }
+    styleInfo (midiStatus);
+    midiStatus.setText ("Desconectado · selecciona un controlador", juce::dontSendNotification);
+    addAndMakeVisible (midiStatus);
+    midiMappingsView.setMultiLine (true);
+    midiMappingsView.setReadOnly (true);
+    midiMappingsView.setScrollbarsShown (true);
+    midiMappingsView.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff111820));
+    midiMappingsView.setColour (juce::TextEditor::textColourId, hl::colours::text);
+    addAndMakeVisible (midiMappingsView);
+    midiRefreshButton.onClick = [this] { refreshMidiDevices(); };
+    midiConnectButton.onClick = [this]
+    {
+        if (midiManager.isDeviceOpen())
+        {
+            midiManager.closeDevice();
+            midiConnectButton.setButtonText ("Conectar");
+            midiStatus.setText ("Desconectado", juce::dontSendNotification);
+        }
+        else
+        {
+            const int index = midiDeviceBox.getSelectedId() - 1;
+            const auto ids = midiManager.getAvailableDeviceIdentifiers();
+            if (juce::isPositiveAndBelow (index, ids.size()) && midiManager.openDevice (ids[index]))
+            {
+                midiConnectButton.setButtonText ("Desconectar");
+                midiStatus.setText ("Conectado: " + midiManager.getOpenedDeviceName(), juce::dontSendNotification);
+            }
+            else midiStatus.setText ("No se pudo abrir la entrada MIDI", juce::dontSendNotification);
+        }
+    };
+    midiLearnButton.onClick = [this]
+    {
+        if (! midiManager.isDeviceOpen() || midiTargetBox.getText().isEmpty())
+        {
+            midiStatus.setText ("Conecta un controlador y selecciona una función", juce::dontSendNotification);
+            return;
+        }
+        midiManager.beginLearn (midiTargetBox.getText());
+        midiStatus.setText ("MIDI LEARN activo · mueve un fader o pulsa un botón", juce::dontSendNotification);
+    };
+    midiCancelButton.onClick = [this] { midiManager.cancelLearn(); midiStatus.setText ("Aprendizaje cancelado", juce::dontSendNotification); };
+    midiRemoveButton.onClick = [this]
+    {
+        const auto maps = midiManager.getMappings();
+        if (! maps.empty()) midiManager.removeMapping ((int) maps.size() - 1);
+        refreshMidiMappings();
+    };
+    midiSaveButton.onClick = [this]
+    {
+        juce::XmlElement root ("AVBLIVE_MIDI_PROFILE");
+        midiManager.saveToXml (root);
+        const auto file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("AVBLiveRack-MIDI.xml");
+        midiStatus.setText (root.writeTo (file) ? "Perfil guardado en Documentos" : "Error al guardar perfil", juce::dontSendNotification);
+    };
+    midiLoadButton.onClick = [this]
+    {
+        const auto file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("AVBLiveRack-MIDI.xml");
+        auto xml = juce::XmlDocument::parse (file);
+        if (xml != nullptr)
+        {
+            midiManager.restoreFromXml (*xml);
+            midiStatus.setText ("Perfil MIDI cargado", juce::dontSendNotification);
+            refreshMidiMappings();
+        }
+        else midiStatus.setText ("No se encuentra el perfil en Documentos", juce::dontSendNotification);
+    };
+    refreshMidiDevices();
+    rebuildMidiTargets();
+    startTimerHz (8);
+
     pluginsInfo.setText (hl::T ("La biblioteca se actualiza sola al arrancar. Pulsa el botón solo si acabas de instalar un plugin."),
                          juce::dontSendNotification);
 }
 
 void SetupPanel::setInfo (const juce::String& sessionName, int numStrips)
 {
+    knownStripCount = numStrips;
+    rebuildMidiTargets();
     channelsInfo.setText (hl::T ("Ahora hay ") + juce::String (numStrips) + hl::T (" canales (máximo ")
                               + juce::String (hl::maxStrips) + ")", juce::dontSendNotification);
     sessionInfo.setText (sessionName.isEmpty() ? hl::T ("Sesión sin guardar (se autoguarda al cerrar)")
@@ -221,4 +306,72 @@ void SetupPanel::resized()
     pluginsTitle.setBounds (right.removeFromTop (22));
     rescanButton.setBounds (right.removeFromTop (rowH).removeFromLeft (190));
     pluginsInfo.setBounds (right.removeFromTop (40));
+
+    right.removeFromTop (10);
+    midiTitle.setBounds (right.removeFromTop (22));
+    auto midiRow = right.removeFromTop (27);
+    midiDeviceBox.setBounds (midiRow.removeFromLeft (juce::jmax (150, midiRow.getWidth() - 190)));
+    midiRefreshButton.setBounds (midiRow.removeFromLeft (90));
+    midiConnectButton.setBounds (midiRow.removeFromLeft (96));
+    right.removeFromTop (3);
+    midiTargetBox.setBounds (right.removeFromTop (27));
+    right.removeFromTop (3);
+    auto midiButtons = right.removeFromTop (27);
+    midiLearnButton.setBounds (midiButtons.removeFromLeft (105));
+    midiCancelButton.setBounds (midiButtons.removeFromLeft (88));
+    midiRemoveButton.setBounds (midiButtons.removeFromLeft (110));
+    midiStatus.setBounds (right.removeFromTop (22));
+    auto profileButtons = right.removeFromTop (25);
+    midiSaveButton.setBounds (profileButtons.removeFromLeft (120));
+    midiLoadButton.setBounds (profileButtons.removeFromLeft (120));
+    midiMappingsView.setBounds (right);
+}
+
+void SetupPanel::refreshMidiDevices()
+{
+    midiDeviceBox.clear (juce::dontSendNotification);
+    const auto names = midiManager.getAvailableDeviceNames();
+    for (int i = 0; i < names.size(); ++i)
+        midiDeviceBox.addItem (names[i], i + 1);
+    if (! names.isEmpty()) midiDeviceBox.setSelectedId (1, juce::dontSendNotification);
+}
+
+void SetupPanel::rebuildMidiTargets()
+{
+    midiTargetBox.clear (juce::dontSendNotification);
+    int id = 1;
+    midiTargetBox.addSectionHeading ("MUTE");
+    for (int i = 0; i < knownStripCount; ++i)
+        midiTargetBox.addItem ("Canal " + juce::String (i + 1) + " · MUTE", id++);
+    midiTargetBox.addSectionHeading ("FADER DE SALIDA");
+    for (int i = 0; i < knownStripCount; ++i)
+        midiTargetBox.addItem ("Canal " + juce::String (i + 1) + " · FADER", id++);
+    midiTargetBox.addSectionHeading ("GANANCIA DE ENTRADA");
+    for (int i = 0; i < knownStripCount; ++i)
+        midiTargetBox.addItem ("Canal " + juce::String (i + 1) + " · GAIN IN", id++);
+}
+
+void SetupPanel::refreshMidiMappings()
+{
+    const auto maps = midiManager.getMappings();
+    juce::String lines;
+    for (int i = 0; i < (int) maps.size(); ++i)
+    {
+        const auto& m = maps[(size_t) i];
+        lines += juce::String (i + 1) + ". " + m.target + "  <-  "
+               + (m.messageType == 0 ? "CC " : "NOTE ") + juce::String (m.number)
+               + " · CH " + juce::String (m.channel) + "\n";
+    }
+    midiMappingsView.setText (lines.isEmpty() ? "Sin asignaciones. Pulsa MIDI LEARN y mueve un control." : lines,
+                              juce::dontSendNotification);
+    if (midiManager.isLearning())
+        midiStatus.setText ("MIDI LEARN activo · esperando mensaje...", juce::dontSendNotification);
+    else if (midiManager.getLastMessage().isNotEmpty())
+        midiStatus.setText ((midiManager.isDeviceOpen() ? "Conectado · " : "Desconectado · ")
+                            + midiManager.getLastMessage(), juce::dontSendNotification);
+}
+
+void SetupPanel::timerCallback()
+{
+    refreshMidiMappings();
 }
