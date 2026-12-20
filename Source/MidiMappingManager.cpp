@@ -33,8 +33,8 @@ bool MidiMappingManager::openDevice (const juce::String& identifier)
             input = juce::MidiInput::openDevice (identifier, this);
             if (input != nullptr)
             {
-                openedName = d.name;
                 input->start();
+                { const juce::ScopedLock sl (lock); openedName = d.name; }
                 deviceOpen.store (true);
                 return true;
             }
@@ -50,7 +50,7 @@ void MidiMappingManager::closeDevice()
         input->stop();
         input.reset();
     }
-    openedName.clear();
+    { const juce::ScopedLock sl (lock); openedName.clear(); }
     deviceOpen.store (false);
 }
 
@@ -191,8 +191,9 @@ void MidiMappingManager::dispatchMessage (const juce::MidiMessage& message)
                     + " · CH " + juce::String (channel)
                     + " · VAL " + juce::String (juce::roundToInt (raw * 127.0f));
 
-        if (learning.exchange (false))
+        if (learning.load() && (isCC || message.isNoteOn()))
         {
+            learning.store (false);
             Mapping m;
             m.target = learnTarget;
             m.messageType = type;
