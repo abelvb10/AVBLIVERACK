@@ -132,22 +132,25 @@ void MidiMappingManager::saveToXml (juce::XmlElement& parent) const
 
 void MidiMappingManager::restoreFromXml (const juce::XmlElement& parent)
 {
+    auto* root = parent.getChildByName ("MIDI_MAPPINGS");
+    if (root == nullptr)
+        return;
+
     const juce::ScopedLock sl (lock);
     mappings.clear();
-    if (auto* root = parent.getChildByName ("MIDI_MAPPINGS"))
-        for (auto* e : root->getChildWithTagNameIterator ("MAP"))
-        {
-            Mapping m;
-            m.target = e->getStringAttribute ("target");
-            m.messageType = e->getIntAttribute ("type");
-            m.channel = juce::jlimit (1, 16, e->getIntAttribute ("channel", 1));
-            m.number = juce::jlimit (0, 127, e->getIntAttribute ("number"));
-            m.toggle = e->getBoolAttribute ("toggle", false);
-            m.minimum = (float) e->getDoubleAttribute ("minimum", 0.0);
-            m.maximum = (float) e->getDoubleAttribute ("maximum", 1.0);
-            if (m.target.isNotEmpty() && (m.messageType == 0 || m.messageType == 1))
-                mappings.push_back (std::move (m));
-        }
+    for (auto* e : root->getChildWithTagNameIterator ("MAP"))
+    {
+        Mapping m;
+        m.target = e->getStringAttribute ("target");
+        m.messageType = e->getIntAttribute ("type");
+        m.channel = juce::jlimit (1, 16, e->getIntAttribute ("channel", 1));
+        m.number = juce::jlimit (0, 127, e->getIntAttribute ("number"));
+        m.toggle = e->getBoolAttribute ("toggle", false);
+        m.minimum = (float) e->getDoubleAttribute ("minimum", 0.0);
+        m.maximum = (float) e->getDoubleAttribute ("maximum", 1.0);
+        if (m.target.isNotEmpty() && (m.messageType == 0 || m.messageType == 1))
+            mappings.push_back (std::move (m));
+    }
 }
 
 void MidiMappingManager::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
