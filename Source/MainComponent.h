@@ -96,6 +96,7 @@ private:
     void layoutRackEditor();
     void componentMovedOrResized (juce::Component&, bool wasMoved, bool wasResized) override;
     bool fitRackLayoutFor (int pluginWidth, int pluginHeight);
+    void finishRackScaleProbe (int token);
     void showRackTooBig (const juce::String& pluginName, int w, int h);
     void setRackNotice (const juce::String& text);
     void clearRackNotice();
@@ -161,9 +162,17 @@ private:
 
     struct RackKnownSize { int w = 0, h = 0; bool resizable = false; };
 
-    RackAreas computeRackAreas (bool compact) const;
+    RackAreas computeRackAreas (bool compact, bool expanded = false) const;
 
-    bool rackCompact = false;
+    bool rackCompact = false;                    // lista de plugins arriba y paneles de ganancia estrechos
+    bool rackExpanded = false;                   // sin paneles de ganancia: todo el sitio para el plugin
+    bool rackExpandedUser = false;               // el usuario ha pulsado AMPLIAR
+    bool rackScalePending = false;               // se ha pedido al plugin que se dibuje mas pequeno y se esta comprobando
+    float rackScaleValue = 1.0f;
+    int rackBaseW = 0, rackBaseH = 0;            // tamano del plugin a escala 1
+    int rackProbeToken = 0;
+    std::map<juce::AudioPluginInstance*, juce::Point<int>> rackScaleFailed;    // plugins que no admiten reducirse
+    juce::TextButton rackExpandButton, rackFullscreenButton;
     int rackTooBigSlot = -1, rackTooBigW = 0, rackTooBigH = 0;     // plugin que no cupo (se reintenta si se agranda la ventana)
     std::map<juce::AudioPluginInstance*, RackKnownSize> rackKnownSize;
     juce::Component rackEditorHolder;
